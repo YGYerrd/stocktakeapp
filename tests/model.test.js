@@ -1,0 +1,203 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  areaOf,
+  stockReviews,
+  countingScope,
+  shelfLayout,
+  assignments,
+  fresh,
+  merge,
+  preview,
+  parseCSV,
+  report,
+  restore,
+  valid,
+} from "../model.js";
+
+const header = [
+  "Product",
+  "Stock Bin",
+  "Description",
+  "Batch",
+  "Expected",
+  "Area",
+];
+const row = ["6205", "1/AA01", "Deep groove bearing", "B1", 0];
+const load = () => ({ ...fresh(), rows: preview([header, row]).rows });
+
+test("HARMONiQ preview preserves codes and ignores unset actuals", () => {
+  const { rows, errors } = preview(
+    parseCSV(
+      'Product,Stock Bin,Actual 1,Description\r\n001,1/AA01,0,"SKF, roller"',
+    ),
+  );
+  assert.equal(errors.length, 0);
+  assert.equal(rows[0].product, "001");
+  assert.equal(rows[0].description, "SKF, roller");
+  assert.equal(rows[0].qty, "");
+  assert(!valid(""));
+  assert(valid("0"));
+  assert(!valid("-1"));
+});
+test("invalid rows, unknown areas and duplicate products are caught before merge", () => {
+  const p = preview([
+    header,
+    row,
+    row,
+    ["", "A"],
+    ["1", "A", "", "", "none"],
+    [...row.slice(0, 3), "B2", 0, "SKF"],
+    ["3", "1/AA01", "", "", 0, "Invalid"],
+  ]);
+  assert.equal(p.errors.length, 4);
+  assert.equal(p.rows.length, 2);
+});
+test("physical rack rules distinguish shared and out-of-plan locations", () => {
+  const assigned = (bin) => areaOf({ bin });
+  assert.equal(assigned("1/HR01F05"), "Belts");
+  assert.equal(assigned("1/GA01"), "C-Belts");
+  assert.equal(assigned("1/GB01"), "SKF, Grease, Taperlocks");
+  assert.equal(assigned("1/BLKA01"), "Bulk");
+  assert.equal(assigned("1/R01A01"), "Other");
+  assert.equal(assigned("1/UPSTAIRS"), "Other");
+  assert.equal(
+    areaOf({ bin: "1/RA02" }, ["SHAFT LOCKING & JOINTS", "LOCKING ASSEMBLIES"]),
+    "Housings",
+  );
+  assert.equal(areaOf({ bin: "1/AA01", area: "V-Belts" }), "V-Belts");
+});
+test("mixed R bins have separate assignments but a single count and export", () => {
+  const s = fresh();
+  s.rows = preview([header, ["P1", "1/RA02"], ["P2", "1/RA02"]]).rows;
+  const { byArea, byBin } = assignments(
+    s.rows,
+    new Map([["P1", ["GENERAL COUPLINGS", "COUPLINGS"]]]),
+  );
+  assert.deepEqual([...byBin.get("1/RA02")], ["Couplings", "Housings"]);
+  for (const name of ["Couplings", "Housings"]) {
+    const { lines, bins } = byArea.get(name);
+    assert.equal(lines.length, 1);
+    assert.equal(bins.size, 1);
+    lines[0].row.qty = "5";
+  }
+  s.completed["1/RA02"] = { at: "now" };
+  assert.deepEqual(
+    report(s, "counts")
+      .slice(1)
+      .map((r) => r.slice(0, 3)),
+    [
+      ["P1", "1/RA02", "5"],
+      ["P2", "1/RA02", "5"],
+    ],
+  );
+});
+test("assignment merge keeps existing counts and reopens only bins with new lines", () => {
+  const state = load();
+  state.rows[0].qty = "0";
+  state.completed["1/AA01"] = { at: "now" };
+  merge(state, preview([header, row, ["B", "1/AB02"]]).rows);
+  assert.equal(state.rows.length, 2);
+  assert.deepEqual(report(state, "counts")[1], [
+    "6205",
+    "1/AA01",
+    "0",
+    "B1",
+    "",
+  ]);
+  merge(state, preview([header, ["X", "1/AA01"]]).rows);
+  assert.equal(state.rows[0].qty, "0");
+  assert.equal(report(state, "counts").length, 1);
+  assert.match(report(state, "exceptions", new Map())[1][4], /Zero/);
+});
+test("backups refuse incomplete locked bins and keep in-progress decimal input", () => {
+  const state = load();
+  state.rows[0].qty = "3.";
+  assert.equal(restore(state).rows[0].qty, "3.");
+  state.completed["1/AA01"] = { at: "now" };
+  assert.throws(() => restore(state));
+});
+test("legacy backup retains unexpected products and operator for audit", () => {
+  const state = {
+    ...load(),
+    version: 1,
+    operator: "Lee",
+    exceptions: [{ product: "Y", bin: "1/AA01", qty: "2", by: "Lee" }],
+  };
+  const migrated = restore(state);
+  assert.equal(migrated.rows[1].extra, true);
+  assert.equal(migrated.audit[0].by, "Lee");
+});
+
+test("shelf coordinates preserve gaps, bay numbers and distinct codes at the same position", () => {
+  const bins = [
+    "1/AA01",
+    "1/AA03",
+    "1/AB01",
+    "1/HR02D01-02",
+    "1/YA13",
+    "1/YA13-TOP",
+    "1/U1",
+    "1/U01",
+    "1/MAIN",
+  ];
+  const layout = shelfLayout(bins);
+  assert.deepEqual(layout.get("A").get("A").get(3), ["1/AA03"]);
+  assert.equal(layout.get("A").get("A").has(2), false);
+  assert.deepEqual(layout.get("A").get("B").get(1), ["1/AB01"]);
+  assert.deepEqual(layout.get("HR02").get("D").get(1), ["1/HR02D01-02"]);
+  assert.deepEqual(layout.get("Y").get("A").get(13), ["1/YA13", "1/YA13-TOP"]);
+  assert.deepEqual(layout.get("U").get("U").get(1), ["1/U1", "1/U01"]);
+  assert.deepEqual(layout.get("").get("").get(0), ["1/MAIN"]);
+});
+
+test("two finds share one verified backroom count, including a verified zero", () => {
+  const state = fresh();
+  state.rows = [
+    { product: "P", bin: "1/MAIN", batch: "L", expected: "6", qty: "" },
+    { product: "P", bin: "1/MAIN", batch: "B", expected: "19", qty: "" },
+    { product: "P", bin: "1/AA01", batch: "L", qty: "2", extra: true },
+    { product: "P", bin: "1/AB02", batch: "L", qty: "4", extra: true },
+    { product: "Q", bin: "1/AA01", expected: "4", qty: "4" },
+    { product: "R", bin: "1/AB02", expected: "3", qty: "3" },
+  ];
+  state.completed = { "1/AA01": { at: "1" }, "1/AB02": { at: "2" } };
+  const { reference } = countingScope(state);
+  assert.throws(() => report(state, "counts"), /Verify/);
+  const [check] = stockReviews(state, reference);
+  assert.equal(check.found.length, 2);
+  assert.equal(check.hidden.length, 1);
+  check.hidden[0].check = {
+    stamp: check.stamp,
+    by: "Lee",
+    at: "now",
+    qty: "0",
+  };
+  const copy = restore(JSON.parse(JSON.stringify(state)));
+  const rows = report(copy, "counts")
+    .slice(1)
+    .filter((r) => r[0] === "P");
+  assert.equal(rows.length, 3);
+  assert.equal(
+    rows.reduce((a, r) => a + Number(r[2]), 0),
+    6,
+  );
+  assert.deepEqual(
+    rows.filter((r) => r[1] === "1/MAIN"),
+    [["P", "1/MAIN", "0", "L", ""]],
+  );
+  copy.rows[2].qty = "1";
+  assert.throws(() => report(copy, "counts"), /Verify/);
+});
+test("source bins in the counting area must be completed before exporting a find", () => {
+  const s = fresh();
+  s.rows = [
+    { product: "P", bin: "AA01", qty: "1", extra: true },
+    { product: "Q", bin: "AA01", qty: "0" },
+    { product: "P", bin: "AA02", qty: "9", expected: "10" },
+  ];
+  s.completed.AA01 = { at: "now" };
+  assert.throws(() => report(s, "counts"), /Verify/);
+  s.completed.AA02 = { at: "now" };
+  assert.equal(report(s, "counts").length, 4);
+});

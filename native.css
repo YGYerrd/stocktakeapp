@@ -1,0 +1,104 @@
+/* The native camera preview sits underneath the Capacitor WebView. */
+body.android-app {
+  padding-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
+  padding-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
+  padding-bottom: var(
+    --safe-area-inset-bottom,
+    env(safe-area-inset-bottom, 0px)
+  );
+}
+.android-app .top {
+  padding-top: calc(
+    12px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px))
+  );
+}
+@media (max-width: 550px) {
+  .android-app .top {
+    padding-top: calc(
+      9px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px))
+    );
+  }
+}
+html.native-scanning,
+html.native-scanning body {
+  background: transparent !important;
+}
+html.native-scanning body > :not(#nativeScanner) {
+  visibility: hidden !important;
+}
+html.native-scanning body {
+  overflow: hidden;
+}
+#nativeScanner {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  color: white;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 18px;
+  padding-top: max(
+    18px,
+    var(--safe-area-inset-top, env(safe-area-inset-top, 0px))
+  );
+  padding-bottom: max(
+    24px,
+    var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))
+  );
+  background: linear-gradient(
+    #151515dd,
+    transparent 30%,
+    transparent 58%,
+    #151515e8
+  );
+}
+.native-scan-heading {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+.native-scan-heading h2 {
+  font-size: 22px;
+  margin: 0;
+}
+#nativeScanner .btn {
+  color: #161616;
+  min-height: 48px;
+  padding: 12px 18px;
+}
+.native-scan-target {
+  width: min(86vw, 420px);
+  height: 175px;
+  align-self: center;
+  border: 3px solid #f27123;
+  border-radius: 18px;
+  box-shadow: 0 0 0 1px #10101044;
+}
+.native-scan-footer {
+  text-align: center;
+}
+.native-scan-footer p {
+  color: white;
+  border-radius: 12px;
+  background: #1a1a1ae8;
+  padding: 14px;
+  font-size: 15px;
+}
+.native-scan-footer p.unknown {
+  background: #913600ef;
+}
+#cameraSettingsBtn {
+  margin-top: 10px;
+  white-space: normal;
+}
+@media (max-height: 450px) {
+  .native-scan-target {
+    height: 100px;
+  }
+  .native-scan-footer p {
+    padding: 8px;
+    margin: 5px 0;
+  }
+}

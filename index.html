@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>Powerdrive | Stocktake</title>
+    <link rel="icon" href="Powerdrive_Logo.svg" />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="native.css" />
+  </head>
+  <body>
+    <header class="top" id="header"></header>
+    <main id="app">Loading stocktake…</main>
+    <dialog id="modal"></dialog>
+    <div id="toast" role="status" hidden></div>
+    <div id="failure" role="alert" hidden></div>
+    <input id="file" type="file" hidden />
+    <button id="cameraSettingsBtn" hidden>Camera permissions</button>
+    <section
+      id="nativeScanner"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="nativeScanTitle"
+      hidden
+    >
+      <div class="native-scan-heading">
+        <h2 id="nativeScanTitle">Scan location</h2>
+        <button class="btn" id="nativeCloseBtn">Close</button>
+      </div>
+      <div class="native-scan-target" aria-hidden="true"></div>
+      <div class="native-scan-footer">
+        <p id="nativeScanMessage" role="status" aria-live="polite">
+          Point the camera at a location barcode.
+        </p>
+        <button class="btn" id="nativeTorchBtn" aria-pressed="false" hidden>
+          Torch off
+        </button>
+      </div>
+    </section>
+    <script src="native.js"></script>
+    <script src="catalogue.js"></script>
+    <script src="families.js"></script>
+    <script src="stock.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
