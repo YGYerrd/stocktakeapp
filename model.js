@@ -526,3 +526,25 @@ export function shelfLayout(keys) {
   }
   return bays;
 }
+
+// Follow a row or column within the current selection, skipping shelf gaps.
+export function adjacentBin(keys, current, dx, dy) {
+  const origin = shelfAddress(current);
+  if (!origin.column) return;
+  let nearest,
+    distance = Infinity;
+  for (const bin of keys) {
+    const slot = shelfAddress(bin);
+    if (slot.bay !== origin.bay || rackOf(bin) !== rackOf(current)) continue;
+    if (dx ? slot.letter !== origin.letter : slot.column !== origin.column)
+      continue;
+    const offset = dx
+      ? dx * (slot.column - origin.column)
+      : dy * (slot.letter.charCodeAt(0) - origin.letter.charCodeAt(0));
+    if (offset > 0 && offset < distance) {
+      distance = offset;
+      nearest = bin;
+    }
+  }
+  return nearest;
+}

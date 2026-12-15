@@ -151,7 +151,7 @@ const { chromium } = require("playwright-core"),
     assert.equal(await q.first().getAttribute("readonly"), null);
     await p.reload();
     assert.equal(await q.first().inputValue(), "12");
-    await p.locator('[data-act^="zero:"]').nth(1).click();
+    await q.nth(1).fill("0");
     assert.equal(await q.nth(1).inputValue(), "0");
     await click("undo");
     assert.equal(await q.nth(1).inputValue(), "");

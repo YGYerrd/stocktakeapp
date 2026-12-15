@@ -181,7 +181,6 @@ h2 {
 .muted,
 p,
 small,
-.info,
 .legend {
   color: var(--muted);
   line-height: 1.5;
@@ -299,25 +298,6 @@ select {
   font-size: 14px;
   min-height: 38px;
   padding: 6px 10px;
-}
-.info {
-  margin: 14px 0 7px;
-  font-size: 13px;
-}
-progress {
-  appearance: none;
-  border: 0;
-  width: 100%;
-  height: 6px;
-  display: block;
-}
-progress::-webkit-progress-bar {
-  background: #eaeaea;
-  border-radius: 8px;
-}
-progress::-webkit-progress-value {
-  background: var(--accent);
-  border-radius: 8px;
 }
 .search {
   gap: 10px;
@@ -741,9 +721,6 @@ dialog::backdrop {
   .map {
     height: auto;
   }
-  .area-progress {
-    margin: auto 24px 24px;
-  }
 }
 .area-info {
   font-size: 13px;
@@ -792,9 +769,6 @@ details[open] summary {
 dialog .areas {
   margin-top: 12px;
 }
-.area-progress {
-  padding-top: 4px;
-}
 .shared {
   background: #fff0e6;
   color: #803000;
@@ -802,10 +776,47 @@ dialog .areas {
   border-radius: 8px;
   font-size: 14px;
 }
-.category {
-  color: #984100;
-  font-size: 11px;
+.count-panel {
+  touch-action: pan-y pinch-zoom;
+}
+.bin-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #f5f5f5;
+  touch-action: pinch-zoom;
+  user-select: none;
+  padding: 8px 0;
+  margin-bottom: 8px;
+}
+.count-entry {
+  display: grid;
+  justify-items: stretch;
+  gap: 6px;
+  width: 118px;
+  max-width: 42%;
+}
+.count-entry .qty {
+  width: 100%;
+}
+.expected {
+  text-align: center;
+  font-size: 13px;
   font-weight: 600;
+  color: #863500;
+  background: #fff0e6;
+  padding: 5px 3px;
+  border-radius: 6px;
+}
+.expected b {
+  font-size: 16px;
+}
+.actions .has-note {
+  color: #863500;
+  background: #fff0e6;
+}
+.actions [aria-expanded="true"] .lucide-chevron-down {
+  transform: rotate(180deg);
 }
 .outside {
   background: #f5f5f5;
@@ -849,9 +860,6 @@ dialog .areas {
   .choose-area small {
     font-size: 11px;
   }
-  .area-progress {
-    display: none;
-  }
   .area-info {
     font-size: 12px;
     margin: 9px 0 12px;
@@ -889,7 +897,7 @@ dialog .area-row small {
 }
 .rack-cards {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(82px, 1fr));
   padding: 17px;
   gap: 10px;
   overflow: auto;
@@ -897,37 +905,16 @@ dialog .area-row small {
 }
 .rack-card {
   border: 1px solid var(--line);
-  justify-content: flex-start;
-  text-align: left;
-  padding: 13px 10px;
-  gap: 9px;
-  min-height: 76px;
-  font-size: 13px;
+  min-height: 52px;
+  padding: 8px;
+  font-size: 17px;
+  font-weight: 740;
   white-space: normal;
-}
-.rack-card small {
-  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 .rack-card:hover {
   border-color: var(--accent);
   background: #fff6ef;
-}
-.rack-card .lucide {
-  margin-left: auto;
-  width: 15px;
-  color: #777;
-}
-.rack-name {
-  background: var(--accent);
-  border-radius: 6px;
-  min-width: 38px;
-  min-height: 38px;
-  padding: 4px;
-  display: grid;
-  place-items: center;
-  font-size: 16px;
-  font-weight: 740;
-  overflow-wrap: anywhere;
 }
 .shelf-page {
   max-width: 1150px;
@@ -937,13 +924,6 @@ dialog .area-row small {
   margin-bottom: 12px;
   text-align: left;
   white-space: normal;
-}
-.shelf-page .info {
-  font-size: 14px;
-  margin-top: 18px;
-}
-.shelf-page progress {
-  margin-bottom: 8px;
 }
 .bays {
   display: flex;
@@ -1120,13 +1100,6 @@ dialog .area-row small {
     gap: 6px;
     padding: 12px;
   }
-  .rack-card {
-    padding: 8px;
-    gap: 6px;
-  }
-  .rack-card .lucide {
-    display: none;
-  }
 }
 @media (max-width: 779px) {
   .rack-cards {
@@ -1240,9 +1213,6 @@ dialog .area-row small {
   .shelf-page .return {
     margin: 0 0 4px;
     min-height: 35px;
-  }
-  .shelf-page .info {
-    margin-top: 10px;
   }
   .shelf-tools {
     margin: 9px 0;

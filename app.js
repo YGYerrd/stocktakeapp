@@ -41,6 +41,7 @@ import {
   rackOf,
   shelfLayout,
   shelfAddress,
+  adjacentBin,
   fresh,
   done,
   group,
@@ -350,6 +351,7 @@ function render() {
             ? directoryPage()
             : settings();
 
+  if (page === "count") enableBinSwipes(document.querySelector(".count-panel"));
   if (page === "directory") showProducts();
   else paint();
   if (page === "shelf") {
@@ -357,8 +359,7 @@ function render() {
     shelfRange();
   }
 }
-function rackMap() {
-  const active = new Set(visible.map(rackOf));
+function rackMap(active) {
   const block = (r, x, y, w = 164, h = 21) => {
     const enabled = active.has(r),
       on =
@@ -388,8 +389,8 @@ function warehouse() {
     : area === "Other"
       ? "Other locations"
       : "All locations";
-  const left = visible.filter((b) => !completed(b)).length;
-  return `<div class="row heading"><div><h1>Warehouse</h1><div class="muted">${count(ordered.filter(completed).length)} of ${count(ordered.length)} total bins complete</div></div>
+  const racks = new Set(visible.map(rackOf));
+  return `<div class="row heading"><h1>Warehouse</h1>
   ${btn("scan", icon("scan-barcode") + "Scan bin", "primary")}</div>
   <div class="layout">
   <section class="sidebar"><h2>Stocktake areas</h2>${areaMenu()}</section>
@@ -398,61 +399,35 @@ function warehouse() {
   <div class="area-info">${count(matchingRows.size)} lines · ${count(visible.length)} locations${meta ? " · " + meta.groups + (meta.groups === "1" ? " counting group" : " counting groups") : ""}</div>
   <div class="products">${btn("products", icon("layers") + "<span>" + esc(category || family || "All product groups") + "</span>" + icon("chevron-down"), "product-choice")}${family ? btn("resetFilter", icon("x"), "plain", 'aria-label="Clear product filter"') : ""}</div>
   </div>
-  <div class="plan">${rackMap()}</div>
+  <div class="plan">${rackMap(racks)}</div>
   <div class="legend"><span>Last used</span><span>Assigned</span><span>Outside selection</span></div>
-  <div class="area-progress"><div class="row info"><b>${family ? "Filtered progress" : "Area progress"}</b><span>${count(visible.length - left)} / ${count(visible.length)} bins</span></div><progress value="${visible.length - left}" max="${visible.length || 1}"></progress></div>
   </section>
   <section id="locations"><div class="pad"><div class="row"><h2>Choose a rack</h2>${icon("layers")}</div>
     <small>Tap a rack here or on the map to see its shelves.</small></div>
-    <div class="rack-cards">${rackCards()}</div></section></div>`;
+    <div class="rack-cards">${rackCards(racks)}</div></section></div>`;
 }
-function rackCards() {
-  const totals = new Map();
-  for (const b of visible) {
-    const r = rackOf(b);
-    if (!totals.has(r)) totals.set(r, { open: 0, total: 0 });
-    const t = totals.get(r);
-    t.total++;
-    if (!completed(b)) t.open++;
-  }
-  return [...totals]
-    .map(([r, t]) =>
+function rackCards(racks) {
+  return [...racks]
+    .map((r) =>
       btn(
         "visit:" + r,
-        '<span class="rack-name">' +
-          esc(r) +
-          "</span><span>" +
-          count(t.open) +
-          " open<small>" +
-          count(t.total) +
-          " bins</small></span>" +
-          icon("chevron-right"),
+        esc(r),
         "rack-card",
+        'aria-label="Rack ' + esc(r) + '"',
       ),
     )
     .join("");
 }
 function binTile(b) {
-  const rows = bins.get(b);
-  const n = rows.filter((r) => valid(r.qty)).length;
   const done = completed(b);
-  const status = done ? "Complete" : n ? "In progress" : "Not started";
-  const caption = done ? "✓ Done" : n + "/" + rows.length;
+  const started = bins.get(b).some((r) => valid(r.qty));
+  const status = done ? "Done" : started ? "Started" : "Open";
   return btn(
     "bin:" + b,
-    "<b>" + esc(label(b)) + "</b><span>" + caption + "</span>",
+    "<b>" + esc(label(b)) + "</b><span>" + status + "</span>",
     "bin-tile " +
-      (done ? "finished" : n ? "started" : "untouched") +
+      (done ? "finished" : started ? "started" : "untouched") +
       (b === state.activeBin ? " recent" : ""),
-    'aria-label="' +
-      esc(label(b)) +
-      " · " +
-      status +
-      " · " +
-      n +
-      " of " +
-      rows.length +
-      ' counted"',
   );
 }
 function shelfPage() {
@@ -465,7 +440,6 @@ function shelfPage() {
     ...[...rows.values()].flatMap((slots) => [...slots.keys()]),
   );
   const positions = Array.from({ length: last }, (_, i) => i + 1);
-  const done = selected.filter(completed).length;
   const grid = last
     ? `<div class="shelf-scroll" id="shelves" tabindex="0" aria-label="Rack ${esc(rack)} shelves">
     <div class="metal" style="--columns:${last}">
@@ -495,8 +469,6 @@ function shelfPage() {
     ${btn("warehouse", icon("chevron-left") + "Warehouse · " + esc(area), "plain return")}
     <div class="row"><h1>Rack ${esc(rack)}</h1>${btn("scan", icon("scan-barcode") + "Scan bin", "primary")}</div>
     ${family ? "<small>" + esc(category || family) + "</small>" : ""}
-    <div class="row info"><b>${count(selected.length - done)} outstanding</b><span>${count(done)} of ${count(selected.length)} complete</span></div>
-    <progress value="${done}" max="${selected.length}"></progress>
     ${bays.size > 1 ? '<div class="bays">' + [...bays.keys()].map((name) => btn("bay:" + name, esc(name || "Other codes"), name === bay ? "current" : "")).join("") + "</div>" : ""}
     <div class="shelf-tools"><span class="key open-key">Open</span><span class="key partial-key">Started</span><span class="key done-key">Done</span>
     ${btn("outstanding", "Open only", "toggle", 'aria-pressed="false"')}</div>
@@ -568,30 +540,112 @@ function nextBin() {
     if (next) return next;
   }
 }
+function enableBinSwipes(panel) {
+  let start;
+  panel.addEventListener(
+    "touchstart",
+    (e) => {
+      start = null;
+      if (e.touches.length !== 1 || e.target.closest("input,button")) return;
+      const { clientX, clientY } = e.touches[0];
+      start = {
+        x: clientX,
+        y: clientY,
+        time: e.timeStamp,
+        vertical:
+          e.target.closest(".bin-heading") ||
+          document.documentElement.scrollHeight <= innerHeight,
+      };
+    },
+    { passive: true },
+  );
+  panel.addEventListener("touchcancel", () => {
+    start = null;
+  });
+  panel.addEventListener(
+    "touchend",
+    (e) => {
+      if (!start || e.touches.length || e.timeStamp - start.time > 750) return;
+      const dx = start.x - e.changedTouches[0].clientX;
+      const dy = start.y - e.changedTouches[0].clientY;
+      const x = Math.abs(dx),
+        y = Math.abs(dy);
+      if (Math.max(x, y) < 48 || Math.max(x, y) < 1.5 * Math.min(x, y)) return;
+      if (y > x && !start.vertical) return;
+      const bin = adjacentBin(
+        selected,
+        state.activeBin,
+        x > y ? Math.sign(dx) : 0,
+        y > x ? Math.sign(dy) : 0,
+      );
+      if (bin) openBin(bin);
+      else toast("No bin in that direction.");
+    },
+    { passive: true },
+  );
+}
+
+function centerProduct(field) {
+  const article = field.closest("article");
+  const list = article.parentElement;
+  const viewport = window.visualViewport;
+  const middle =
+    (viewport?.offsetTop || 0) + (viewport?.height || innerHeight) / 2;
+  const rect = article.getBoundingClientRect();
+  const target = scrollY + rect.top + rect.height / 2 - middle;
+  // Give edge rows room to reach the centre while keeping the dock visible.
+  if (target < 0)
+    list.style.marginTop =
+      parseFloat(getComputedStyle(list).marginTop) - target + "px";
+  const extra =
+    target +
+    innerHeight -
+    (scrollY + document.body.getBoundingClientRect().bottom);
+  if (extra > 0)
+    list.style.marginBottom =
+      (parseFloat(list.style.marginBottom) || 0) + extra + "px";
+  window.scrollTo(0, Math.max(0, target));
+}
+function focusProduct(field) {
+  field.focus({ preventScroll: true });
+  centerProduct(field);
+}
+window.visualViewport?.addEventListener("resize", () => {
+  const field = document.activeElement;
+  if (field?.matches(".qty")) centerProduct(field);
+});
+
 function countPage() {
   const b = state.activeBin,
     locked = completed(b),
     rows = current(),
     next = locked && nextBin();
-  const n = rows.filter((r) => valid(r.qty)).length;
-  return `<div class="narrow">
+  const seen = new Set(),
+    repeated = new Set();
+  for (const r of rows) {
+    const code = key(r.product);
+    if (seen.has(code)) repeated.add(code);
+    seen.add(code);
+  }
+  return `<div class="narrow count-panel">
   <div class="row">${btn(fromProducts ? "directory" : "returnRack", icon("chevron-left") + (fromProducts ? "Products" : "Rack " + esc(rack)), "plain")}<small class="saved">${icon("cloud-check")}<span id="status">Saved offline</span></small></div>
-  <div class="row heading"><div><h1>Bin ${esc(label(b))}</h1><div class="muted"><span id="total">${n}</span> of ${rows.length} counted · ${esc([...(byBin.get(b) || [])].join(" / "))}</div></div>
+  <div class="row heading bin-heading"><div><h1>Bin ${esc(label(b))}</h1>${selected.length > 1 && shelfAddress(b).column ? "<small>Swipe here to change bins</small>" : ""}</div>
   ${locked ? '<span class="pill green">' + (state.completed[b].empty ? "Confirmed empty" : "Complete") + "</span>" : btn("add", icon("plus") + "Add product", "primary")}</div>
   ${rows.some((r) => !r.extra && !matchingRows.has(r)) ? '<p class="shared">This bin includes other products. Count every line to complete the bin across all areas.</p>' : ""}
   <section>${rows
     .map((r) => {
       const i = index.get(r);
       return `<article class="${!matchingRows.has(r) && !r.extra ? "outside" : ""}"><div class="line"><div><strong>${esc(r.product)}</strong>${r.extra ? ' <span class="pill amber">Unexpected</span>' : ""}
-    <small>${esc(r.description)}</small>${families.has(key(r.product)) ? '<small class="category">' + esc(families.get(key(r.product))[1]) + "</small>" : ""}${r.batch ? "<small>Batch " + esc(r.batch) + "</small>" : ""}
-    <small>Expected ${esc(r.expected || "—")}${r.extra ? " · Recorded location " + esc(locations.get(key(r.product)) || "Unknown") : ""}</small></div>
-    <input class="qty" aria-label="Quantity for ${esc(r.product)}" data-i="${i}" id="q${i}" inputmode="decimal" enterkeyhint="next" placeholder="—" value="${esc(r.qty)}" ${locked ? "readonly" : ""}></div>
+    <small>${esc(r.description)}</small>${r.batch && repeated.has(key(r.product)) ? "<small>Batch " + esc(r.batch) + "</small>" : ""}</div>
+    <span class="count-entry">
+    <input class="qty" aria-describedby="expected${i}" aria-label="Quantity for ${esc(r.product)}" data-i="${i}" id="q${i}" inputmode="decimal" enterkeyhint="next" placeholder="—" value="${esc(r.qty)}" ${locked ? "readonly" : ""}>
+    <span class="expected" id="expected${i}">Expected <b>${esc(r.expected || "—")}</b></span></span></div>
     ${
       locked
         ? "<small>" + esc(r.note) + "</small>"
-        : `<div class="actions">${btn("note:" + i, icon("sticky-note") + (r.note ? "Edit note" : "Note"), "plain")}
-    ${r.extra ? btn("remove:" + i, "Remove", "plain danger") : ""}${btn("clear:" + i, "Clear", "plain")}${btn("zero:" + i, "Set zero", "soft")}</div>
-    <div id="note${i}" ${r.note || r.reason ? "" : "hidden"}><input data-note="${i}" placeholder="Damage or other issue" value="${esc(r.note)}"><input data-reason="${i}" placeholder="HARMONiQ reason" value="${esc(r.reason)}"></div>`
+        : `<div class="actions">${btn("note:" + i, icon("sticky-note") + "Note" + icon("chevron-down"), r.note || r.reason ? "plain has-note" : "plain", 'aria-expanded="false" aria-controls="note' + i + '"')}
+    ${r.extra ? btn("remove:" + i, "Remove", "plain danger") : ""}${btn("clear:" + i, "Clear", "plain")}</div>
+    <div id="note${i}" hidden><input data-note="${i}" placeholder="Damage or other issue" value="${esc(r.note)}"><input data-reason="${i}" placeholder="HARMONiQ reason" value="${esc(r.reason)}"></div>`
     }
     </article>`;
     })
@@ -665,7 +719,6 @@ function edit(i, q, typing = false) {
   audit(q ? "Quantity" : "Clear", r);
   persist(state, [i]);
   $("q" + i).value = q;
-  $("total").textContent = current().filter((x) => valid(x.qty)).length;
   document.querySelector("[data-act=undo]").disabled = false;
 }
 function finish(empty) {
@@ -674,8 +727,8 @@ function finish(empty) {
   if (completed(b)) return;
   const missing = rows.find((r) => !valid(r.qty));
   if (!empty && missing) {
-    $("q" + index.get(missing)).focus();
-    return toast("Resolve each line. Use Set zero for no stock.");
+    focusProduct($("q" + index.get(missing)));
+    return toast("Resolve each line. Enter 0 for no stock.");
   }
   if (!state.operator) return operator(() => finish(empty));
   if (
@@ -863,8 +916,7 @@ function locate(row) {
   openBin(key(row.bin), () => {
     const field = $("q" + index.get(row));
     field.closest("article").classList.add("located");
-    field.focus({ preventScroll: true });
-    field.scrollIntoView({ block: "center" });
+    focusProduct(field);
   });
 }
 function foundAt(i) {
@@ -1494,10 +1546,17 @@ document.addEventListener("click", async (e) => {
       render();
     }
     if (act === "complete" || act === "empty") finish(act === "empty");
-    if (act === "zero" || act === "clear") edit(i, act === "zero" ? "0" : "");
+    if (act === "clear") edit(i, "");
     if (act === "note") {
-      $("note" + i).hidden = false;
-      $("note" + i).firstElementChild.focus();
+      const notes = $("note" + i);
+      notes.hidden = !notes.hidden;
+      target.setAttribute("aria-expanded", String(!notes.hidden));
+      if (!notes.hidden) notes.firstElementChild.focus();
+      else
+        target.classList.toggle(
+          "has-note",
+          !!(state.rows[i].note || state.rows[i].reason),
+        );
     }
     if (
       act === "remove" &&
@@ -1595,9 +1654,11 @@ document.addEventListener("keydown", (e) => {
 
   if (t.matches(".qty:not([readonly])")) {
     e.preventDefault();
-    if (!valid(t.value)) return toast("Enter a quantity or set zero.");
+    if (!valid(t.value))
+      return toast("Enter a quantity, including 0 for no stock.");
     const next = t.closest("article").nextElementSibling?.querySelector(".qty");
-    (next || document.querySelector("[data-act=complete]")).focus();
+    if (next) focusProduct(next);
+    else document.querySelector("[data-act=complete]").focus();
   }
 });
 async function start() {

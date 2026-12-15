@@ -27,8 +27,16 @@ const Papa = require("papaparse");
     await p.fill("#onlyBins", "AA01, AA02");
     await p.click("#saveScope");
     await act("warehouse");
-    assert.match(await p.locator(".muted").innerText(), /2 total bins/);
+    assert.deepEqual(await p.locator(".rack-card").allTextContents(), ["A"]);
+    assert.doesNotMatch(
+      await p.locator("main").innerText(),
+      /total bins complete/,
+    );
+    assert.equal(await p.locator("progress").count(), 0);
     await act("visit:A");
+    await p.locator(".bin-tile").first().waitFor();
+    assert.equal(await p.locator("progress").count(), 0);
+    assert.equal(await p.locator(".bin-tile").count(), 2);
     await act("bin:1/AA01");
     await p.fill("#name", "Tester");
     await p.click("#apply");

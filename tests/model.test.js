@@ -5,6 +5,7 @@ import {
   stockReviews,
   countingScope,
   shelfLayout,
+  adjacentBin,
   assignments,
   fresh,
   merge,
@@ -200,4 +201,22 @@ test("source bins in the counting area must be completed before exporting a find
   assert.throws(() => report(s, "counts"), /Verify/);
   s.completed.AA02 = { at: "now" };
   assert.equal(report(s, "counts").length, 4);
+});
+
+test("swipes follow the selected shelf without wrapping or crossing bays", () => {
+  const bins = [
+    "1/HR1A02",
+    "1/HR1B01",
+    "1/HR1B02",
+    "1/HR1B05",
+    "1/HR1D02",
+    "1/HR2B03",
+  ];
+  const move = (x, y) => adjacentBin(bins, bins[2], x, y);
+  assert.equal(move(-1, 0), bins[1]);
+  assert.equal(move(1, 0), bins[3]);
+  assert.equal(move(0, -1), bins[0]);
+  assert.equal(move(0, 1), bins[4]);
+  assert.equal(adjacentBin(bins, bins[3], 1, 0), undefined);
+  assert.equal(adjacentBin(["MAIN", "OTHER"], "MAIN", 1, 0), undefined);
 });
