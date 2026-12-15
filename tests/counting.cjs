@@ -45,7 +45,7 @@ const assert = require("node:assert/strict");
         body: 'window.stockBins=["1/AA04"]',
       }),
     );
-    await p.goto("http://127.0.0.1:4312");
+    await p.goto(process.env.TEST_URL || "http://127.0.0.1:4312");
     await p.click(".choose-area");
     await p.click('dialog [data-act="area:All"]');
     assert.deepEqual(await p.locator(".rack-card").allTextContents(), [
@@ -81,6 +81,14 @@ const assert = require("node:assert/strict");
     if (process.env.SWIPE_SCREENSHOT)
       await p.screenshot({ path: process.env.SWIPE_SCREENSHOT });
     const q = p.locator(".qty");
+    const clear = p.getByRole("button", { name: "Clear quantity for P0" });
+    const clearBox = await clear.boundingBox();
+    const qtyBox = await q.first().boundingBox();
+    assert(clearBox.x + clearBox.width <= qtyBox.x);
+    assert(Math.abs(clearBox.y - qtyBox.y) < 6);
+    await q.first().fill("5");
+    await clear.tap();
+    assert.equal(await q.first().inputValue(), "");
     assert.equal(
       await p.locator(".expected").first().innerText(),
       "Expected 12",

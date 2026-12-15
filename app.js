@@ -860,8 +860,12 @@ function countPage() {
     .map((r) => {
       const i = index.get(r);
       return `<article class="${!matchingRows.has(r) && !r.extra && !r.originalBin ? "outside" : ""}"><div class="line"><div><strong>${esc(r.product)}</strong>${r.extra ? ' <span class="pill amber">Unexpected</span>' : ""}
-    <small>${esc(r.description)}</small>${r.batch && repeated.has(key(r.product)) ? "<small>Batch " + esc(r.batch) + "</small>" : ""}</div>
+    <small>${esc(r.description)}</small>${r.batch && repeated.has(key(r.product)) ? "<small>Batch " + esc(r.batch) + "</small>" : ""}
+    ${locked ? "" : `<div class="actions">${btn("note:" + i, icon("map-pin") + "Change bin" + icon("chevron-down"), r.note ? "plain has-note" : "plain", 'aria-expanded="false" aria-controls="note' + i + '"')}
+    ${r.extra ? btn("remove:" + i, "Remove", "plain danger") : ""}</div>`}
+    </div>
     <span class="count-entry">
+    ${locked ? "" : btn("clear:" + i, "Clear", "plain clear-count", 'aria-label="Clear quantity for ' + esc(r.product) + '"')}
     <input class="qty" aria-describedby="expected${i}" aria-label="Quantity for ${esc(r.product)}" data-i="${i}" id="q${i}" inputmode="decimal" enterkeyhint="next" placeholder="—" value="${esc(r.qty)}" ${locked ? "readonly" : ""}>
     <span class="expected" id="expected${i}">Expected <b>${esc(r.expected || "—")}</b></span></span></div>
     ${r.originalBin ? '<p class="move-info">Moved from ' + esc(r.originalBin) + " · " + (locked ? "Ready for export" : "Complete this bin to export") + "</p>" : ""}
@@ -869,8 +873,7 @@ function countPage() {
     ${
       locked
         ? "<small>" + esc(r.note) + "</small>"
-        : `<div class="actions">${btn("note:" + i, icon("map-pin") + "Change bin" + icon("chevron-down"), r.note ? "plain has-note" : "plain", 'aria-expanded="false" aria-controls="note' + i + '"')}
-    ${r.extra ? btn("remove:" + i, "Remove", "plain danger") : ""}${btn("clear:" + i, "Clear", "plain")}</div>
+        : `
     <div id="note${i}" class="move-options" hidden>
     ${btn("move:" + i, icon("map-pin") + "Choose destination bin", "soft wide")}
     <input data-note="${i}" aria-label="Quick note (optional)" placeholder="Quick note (optional)" value="${esc(r.note)}"></div>`
@@ -1626,7 +1629,7 @@ function settings() {
       )
       .join("") || "<p>No files generated yet.</p>"
   }</section>
-  <p>PD Warehouse Test · 2.0.1 · ${count(catalogue.length)} catalogue products</p></div>`;
+  <p>PD Warehouse Test · 2.0.2 · ${count(catalogue.length)} catalogue products</p></div>`;
 }
 async function download(type) {
   modal.close();

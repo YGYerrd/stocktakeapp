@@ -14,14 +14,14 @@ def manifest(data):
     # Preserve the class in the original DEX while isolating all provider authorities.
     assert data.count(utf(old)) == 6 and utf('1.4.0-test') in data
     data = data.replace(utf(old), utf(new)).replace(utf(new+'.MainActivity'), utf(old+'.MainActivity'))
-    data = data.replace(utf('1.4.0-test'), utf('2.0.1-test'))
+    data = data.replace(utf('1.4.0-test'), utf('2.0.2-test'))
     pos = 8
     while pos < len(data):
         kind, header, length = struct.unpack_from('<HHI',data,pos)
         if kind == 0x102:  # first XML start element is manifest
             attr = pos + header + 20
             assert struct.unpack_from('<5I', data, attr)[1:] == (18, 0xffffffff, 0x10000008, 140)
-            return data[:attr+16] + struct.pack('<I',201) + data[attr+20:]
+            return data[:attr+16] + struct.pack('<I',202) + data[attr+20:]
         if not length:
             break
         pos += length
