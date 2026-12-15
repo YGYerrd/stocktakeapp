@@ -26,60 +26,63 @@ export const fresh = () => ({
 });
 export const done = (state, b) => !!state.completed[b];
 export const rackOf = (b) =>
-  short(b).match(/^(?:HR|BLK|MEZ|MAIN|UPSTAIRS|[A-Z]|\d+)/)?.[0] || "Other";
-// Plan order is the warehouse walking priority. Group counts are staffing guidance.
+  short(b).match(/^(?:HR|BLK|MEZ|MAIN|UPSTAIRS|WORKSHOP|WS|[A-Z]|\d+)/)?.[0] ||
+  "Other";
 export const plan = [
-  ["Belts", "HR", "3"],
-  ["B-Belts", "Y", "2"],
-  ["V-Belts", "U", "1"],
-  ["SKF", "A–I, X", "4–5"],
-  ["Pulleys and Chains", "J, K, L", "1"],
-  ["Bulk", "BLK", "2"],
-  ["Housings", "M, P, Q, S, R", "2"],
-  ["Couplings", "R, N", "1"],
-  ["Gearbox Components", "Z", "1"],
-  ["Miscellaneous", "T", "1"],
-].map(([name, racks, groups], i) => ({ name, racks, groups, priority: i + 1 }));
-export const areas = plan.map((x) => x.name);
+  ["Wedge Belts", "HR, W"],
+  ["B-Belts", "Y"],
+  ["V-Belts", "U"],
+  ["SKF Area", "A, B, C, D, E, F, G, H, I, X, L, Z"],
+  ["Pulleys", "J, K"],
+  ["Bulk", "BLK"],
+  ["Housings, Couplings", "M, Q, S, N, P, R, T"],
+].map(([name, racks], i) => ({ priority: i + 1, name, racks }));
+export const areas = plan.map((p) => p.name);
+const rackAreas = new Map(
+  plan.flatMap(({ name, racks }) => racks.split(", ").map((r) => [r, name])),
+);
+const aliases = new Map([
+  ["BELTS", "Wedge Belts"],
+  ...[
+    "C-BELTS",
+    "SKF",
+    "SKF, GREASE, TAPERLOCK",
+    "SKF, GREASE, TAPERLOCKS",
+    "GREASE",
+    "TAPERLOCK",
+    "TAPERLOCKS",
+  ].map((name) => [name, "SKF Area"]),
+  ["PULLEYS AND CHAINS", "Pulleys"],
+  ["HOUSINGS", "Housings, Couplings"],
+  ["COUPLINGS", "Housings, Couplings"],
+  ["MISCELLANEOUS", "Housings, Couplings"],
+  ["GEARBOX COMPONENTS", "SKF Area"],
+]);
 function areaName(value) {
   const normalized = key(value);
-  if (
-    [
-      "C-BELTS",
-      "SKF, GREASE, TAPERLOCKS",
-      "SKF, GREASE, TAPERLOCK",
-      "GREASE",
-      "TAPERLOCKS",
-      "TAPERLOCK",
-    ].includes(normalized)
-  )
-    return "SKF";
-  return areas.find((a) => key(a) === normalized) || "";
+  return (
+    aliases.get(normalized) || areas.find((a) => key(a) === normalized) || ""
+  );
 }
-// Keep explicit bin restrictions intact when upgrading saved area selections.
-export function normalizeAreas(selected) {
-  return [...new Set(selected.map((name) => areaName(name) || name))];
-}
-export function areaOf(row, family = []) {
-  const explicit = !row.originalBin && areaName(row.area);
-  if (explicit) return explicit;
-  const code = short(row.bin);
-  if (/^HR\d/.test(code)) return areas[0];
-  if (/^Y[A-D]\d/.test(code)) return areas[1];
-  if (/^U\d+$/.test(code)) return areas[2];
-  if (/^[A-IX][A-Z]\d+$/.test(code)) return areas[3];
-  if (/^[JKL][A-Z]\d/.test(code)) return areas[4];
-  if (/^BLK/.test(code)) return areas[5];
-  if (/^[MPQS][A-Z]\d/.test(code)) return areas[6];
-  // R01... is a separate numbered aisle. RA...RE share two assignments.
-  if (/^R[A-Z]\d/.test(code)) {
-    const text = family.length ? family.join(" ") : row.description || "";
-    return /\bCOUPLINGS?\b/i.test(text) ? areas[7] : areas[6];
+export function normalizeAreas(names) {
+  const selected = new Set();
+  for (const name of names) {
+    selected.add(typeof name === "string" ? areaName(name) || name : name);
+    if (name === "Pulleys and Chains") selected.add("SKF Area");
+    if (name === "Housings") selected.add("Wedge Belts");
   }
-  if (/^N[A-Z]\d/.test(code)) return areas[7];
-  if (/^Z[A-Z]\d/.test(code)) return areas[8];
-  if (/^T[A-Z]\d/.test(code)) return areas[9];
-  return "Other";
+  return [...selected];
+}
+export function areaOf(row) {
+  const code = short(row.bin);
+  if (row.originalBin) row = { bin: row.bin };
+  // Named backroom locations and numbered R aisles are separate from shelf R.
+  const shelf = /^(?:HR\d|BLK|Y[A-D]\d+$|[UW]\d+$|[A-XZ][A-Z]\d)/.test(code);
+  if (shelf && aliases.has(key(row.area)))
+    return rackAreas.get(rackOf(code)) || "Other";
+  return (
+    areaName(row.area) || (shelf && rackAreas.get(rackOf(code))) || "Other"
+  );
 }
 
 // Each planned line belongs to one area. Shared locations reference the same rows.
@@ -215,7 +218,14 @@ export function resolveBin(value, codes) {
   if (codes.has("1/" + code)) return "1/" + code;
 }
 
-export function moveLine(state, row, destination, codes, at) {
+export function moveLine(
+  state,
+  row,
+  destination,
+  codes,
+  at,
+  quantity = row?.qty,
+) {
   if (!row || !state.rows.includes(row) || done(state, key(row.bin)))
     throw Error("Reopen the bin before moving stock.");
   const target = resolveBin(destination, codes);
@@ -223,9 +233,10 @@ export function moveLine(state, row, destination, codes, at) {
     throw Error("Choose a different valid bin.");
   const original = sourceBin(row);
   const returning = short(target) === short(original);
-  if (!returning && (!valid(row.qty) || +row.qty <= 0))
+  if (!returning && (!valid(quantity) || +quantity <= 0))
     throw Error("Enter the full counted quantity before moving stock.");
   const from = row.bin;
+  row.qty = quantity;
   if (returning) {
     row.bin = original;
     delete row.originalBin;
@@ -338,7 +349,7 @@ export function restore(s, codes, families) {
         (typeof r.originalBin !== "string" ||
           !key(r.originalBin) ||
           short(r.originalBin) === short(r.bin) ||
-          (codes && !codes.has(key(r.bin))))) ||
+          (codes && !codes.has(key(r.bin)) && !isShelfCode(key(r.bin))))) ||
       seen.has(identity(r))
     )
       bad();
@@ -359,7 +370,13 @@ export function restore(s, codes, families) {
   const bins = group(s.rows);
   // Hidden balances in a transfer destination are not part of its completion.
   const activeBins = group(countingScope(s, families).active);
-  if (s.activeBin && !bins.has(s.activeBin)) bad();
+  if (
+    s.activeBin &&
+    !bins.has(s.activeBin) &&
+    !isShelfCode(s.activeBin) &&
+    !codes?.has(s.activeBin)
+  )
+    bad();
   for (const [b, c] of Object.entries(s.completed)) {
     if (
       !c ||
@@ -384,7 +401,7 @@ export function countingScope(s, families = new Map()) {
   const allowed = new Set();
   for (const r of s.rows) {
     const b = key(sourceBin(r));
-    if (r.extra || !isMappedBin(b)) continue;
+    if ((r.extra && !r.foundInEmptyBin) || !isMappedBin(b)) continue;
     const assigned = r.originalBin
       ? { ...r, bin: b, originalBin: undefined }
       : r;
@@ -481,26 +498,24 @@ export function report(
     if (type === "transfers")
       return [
         [
+          "Number",
+          "Particulars",
+          "Reason",
           "Product",
-          "ProductBatch",
+          "Quantity",
           "FromStockBin",
           "ToStockBin",
-          "Quantity",
-          "Operator",
-          "Timestamp",
-          "Note",
         ],
         ...s.rows
           .filter((r) => r.originalBin && counted(r) && +r.qty > 0)
           .map((r) => [
+            "",
+            "Stock Bin Transfer",
+            "BT",
             r.product,
-            r.batch || "",
+            r.qty,
             r.originalBin,
             r.bin,
-            r.qty,
-            r.enteredBy,
-            r.updatedAt,
-            r.note || "",
           ]),
       ];
     const confirmed = new Set(
@@ -612,6 +627,8 @@ export function report(
 export function shelfAddress(bin) {
   const rack = rackOf(bin);
   const code = short(bin);
+  // SM212 is a standalone location, not a row of 212 shelf positions.
+  if (code === "SM212") return { bay: "", letter: "", column: 0 };
   const rest = code.slice(rack.length);
   const m = rest.match(/^(\d*)-?([A-Z])([0-9]+)(?:[-/A-Z].*)?$/);
   if (m && +m[3] > 0 && +m[3] <= 500) {
@@ -633,6 +650,37 @@ export function shelfLayout(keys) {
     slots.get(column).push(bin);
   }
   return bays;
+}
+
+export function isShelfCode(bin) {
+  return (
+    /^(?:1\/)?[A-Z]+\d*[A-Z]?\d+$/.test(bin) &&
+    isMappedBin(bin) &&
+    shelfAddress(bin).column > 0
+  );
+}
+
+// Fill gaps in each bay using its own width. Never manufacture product rows.
+export function shelfPositions(codes) {
+  const positions = new Set([...codes].filter(isMappedBin));
+  for (const [bay, rows] of shelfLayout(positions)) {
+    if (!bay) continue;
+    const width = Math.max(
+      ...[...rows.values()].flatMap((slots) => [...slots.keys()]),
+    );
+    for (const [letter, slots] of rows) {
+      const sample = slots.values().next().value[0];
+      const prefix = sample.startsWith("1/") ? "1/" : "";
+      const numeric = /^\d+$/.test(short(sample).slice(rackOf(sample).length));
+      for (let i = 1; i <= width; i++) {
+        if (slots.has(i)) continue;
+        positions.add(
+          prefix + bay + (numeric ? "" : letter) + String(i).padStart(2, "0"),
+        );
+      }
+    }
+  }
+  return positions;
 }
 
 // Follow a row or column within the current selection, skipping shelf gaps.

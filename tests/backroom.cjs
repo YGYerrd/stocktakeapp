@@ -45,63 +45,43 @@ const Papa = require("papaparse");
     await act("add");
     await p.fill("#term", "203KRR2_JP");
     await p.locator("#results button").first().click();
-    assert.match(await body(), /15 recorded in the backroom/);
+    assert.match(await body(), /Move the entire line from 1\/MAIN to 1\/AA01/);
     await p.fill("#foundQty", "4");
-    await p.locator("#foundQty").blur();
-    if (process.argv[2])
-      await p.screenshot({ path: process.argv[2] + "/add.png" });
     await p.click("#addFound");
-    assert.equal(await qty.last().inputValue(), "4");
+    await p.reload();
+    await p.waitForSelector(".move-info");
+    assert.equal(await p.locator(".move-info").count(), 1);
+    assert.equal(
+      await p.locator("article:has(.move-info) .qty").inputValue(),
+      "4",
+    );
     await act("complete");
-    await p.reload();
     await act("settings");
-    let downloads = 0;
-    p.on("download", () => downloads++);
+    const transferEvent = p.waitForEvent("download", (d) =>
+      d.suggestedFilename().includes("transfer"),
+    );
+    const countEvent = p.waitForEvent("download", (d) =>
+      d.suggestedFilename().includes("counts"),
+    );
     await act("counts");
-    assert.match(await body(), /Export paused/);
-    await act("review:0");
-    assert.equal(await p.locator(".remaining").inputValue(), "");
-    assert(await p.locator("#verifyStock").isDisabled());
-    await p.fill(".remaining", "11");
-    assert.match(await body(), /Combined count · 15/);
-    await p.locator(".remaining").blur();
-    if (process.argv[2])
-      await p.screenshot({ path: process.argv[2] + "/review.png" });
-    assert.equal(downloads, 0);
-    await p.click("#verifyStock");
-    assert.match(await body(), /Verified/);
-    await act("close");
-    await p.reload();
-    await act("settings");
-    const evt = p.waitForEvent("download");
-    await act("counts");
-    const data = Papa.parse(fs.readFileSync(await (await evt).path(), "utf8"), {
-      header: true,
-      skipEmptyLines: true,
-    }).data;
+    const download = async (event) => {
+      return Papa.parse(fs.readFileSync(await (await event).path(), "utf8"), {
+        header: true,
+        skipEmptyLines: true,
+      }).data.filter((r) => r.Product === "203KRR2_JP");
+    };
+    const counts = await download(countEvent);
     assert.deepEqual(
-      data
-        .filter((r) => r.Product === "203KRR2_JP")
-        .map((r) => [r.StockBin, r.QuantityCounted])
-        .sort(),
-      [
-        ["1/AA01", "4"],
-        ["1/MAIN", "11"],
-      ],
+      counts.map((r) => [r.StockBin, r.QuantityCounted]),
+      [["1/MAIN", "4"]],
     );
-    assert.equal(data.filter((r) => r.StockBin === "1/MAIN").length, 1);
-    await act("count");
-    await act("reopen");
-    await qty.last().fill("5");
-    await act("complete");
-    await act("settings");
-    await act("counts");
-    assert.match(await body(), /Export paused/);
-    assert.equal(downloads, 1);
+    const transfers = await download(transferEvent);
+    assert.deepEqual(
+      transfers.map((r) => [r.FromStockBin, r.ToStockBin, r.Quantity]),
+      [["1/MAIN", "1/AA01", "4"]],
+    );
     assert.deepEqual(errors, []);
-    console.log(
-      "Backroom verification, reload, CSV totals and correction checks passed.",
-    );
+    console.log("Backroom move, reload and paired exports passed.");
   } finally {
     await browser.close();
   }

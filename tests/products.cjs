@@ -65,7 +65,7 @@ const assert = require("node:assert/strict");
     await p.click("#chooseBin");
     assert.match(
       await p.locator("dialog").innerText(),
-      /15 recorded in the backroom/,
+      /Move the entire line from 1\/MAIN to 1\/AA01/,
     );
     await p.fill("#foundQty", "3");
     await p.click("#addFound");

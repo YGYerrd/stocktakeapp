@@ -38,6 +38,8 @@ const Papa = require("papaparse");
       if (process.env.PREVIEW)
         await p.screenshot({ path: process.env.PREVIEW + name + ".png" });
     };
+    await click("areas");
+    await p.click('dialog [data-act="area:SKF Area"]');
     await click("visit:A");
     await click("bin:1/AA01");
     await p.fill("#name", "Sam");
@@ -74,7 +76,7 @@ const Papa = require("papaparse");
     await p.fill("#q0", "5");
     await click("complete");
     await click("warehouse");
-    assert.deepEqual(await p.locator(".rack-card").allTextContents(), ["A"]);
+    assert.equal(await p.locator('[data-act="visit:MAIN"]').count(), 0);
     await click("visit:A");
     await click("bin:1/AA01");
     assert.equal(await p.locator(".qty").count(), 1);
@@ -107,15 +109,33 @@ const Papa = require("papaparse");
     const csv = await file(1);
     const moves = Papa.parse(csv, { header: true, skipEmptyLines: true }).data;
     assert.equal(moves.length, 1);
-    assert.deepEqual(Object.values(moves[0]).slice(0, 6), [
+    assert.deepEqual(Object.keys(counts[0]), [
+      "Product",
+      "StockBin",
+      "QuantityCounted",
+      "ProductBatch",
+      "Reason",
+    ]);
+    assert.equal(counts[0].ProductBatch, "B1");
+    assert.equal(counts[0].Reason, "");
+    assert.deepEqual(Object.keys(moves[0]), [
+      "Number",
+      "Particulars",
+      "Reason",
+      "Product",
+      "Quantity",
+      "FromStockBin",
+      "ToStockBin",
+    ]);
+    assert.deepEqual(Object.values(moves[0]), [
+      "",
+      "Stock Bin Transfer",
+      "BT",
       "6205",
-      "B1",
+      "5",
       "1/AA01",
       "1/MAIN",
-      "5",
-      "Sam",
     ]);
-    assert.equal(moves[0].Note, "Relocated");
     await p.locator('[data-act^="resave:"]').click();
     assert.equal(await file(2), csv);
     // Mimic Android accepting counts and cancelling the second save dialog.

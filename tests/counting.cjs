@@ -39,6 +39,12 @@ const assert = require("node:assert/strict");
         }),
       );
     }
+    await p.route("**/bins.js", (route) =>
+      route.fulfill({
+        contentType: "application/javascript",
+        body: 'window.stockBins=["1/AA04"]',
+      }),
+    );
     await p.goto("http://127.0.0.1:4312");
     await p.click(".choose-area");
     await p.click('dialog [data-act="area:All"]');
@@ -122,6 +128,33 @@ const assert = require("node:assert/strict");
     await swipe(0, 85, "AA01");
     assert.equal(await q.first().inputValue(), "0");
     assert.equal(await text.inputValue(), "Check");
+    await p.click('[data-act="returnRack"]');
+    await p.click('[data-act="bin:1/AA03"]');
+    assert.equal(await q.count(), 0);
+    assert.equal(await p.locator(".dock").count(), 0);
+    await swipe(-85, 0, "AA04");
+    await arrow("left").tap();
+    await p.getByRole("heading", { name: "Bin AA03" }).waitFor();
+    await p.reload();
+    await p.click('[data-act="add"]');
+    await p.fill("#term", "P0");
+    await p.locator("#results button").first().click();
+    await p.fill("#foundQty", "3");
+    await p.click("#addFound");
+    await p.reload();
+    assert.equal(await q.first().inputValue(), "3");
+    assert.match(await p.locator(".move-info").innerText(), /1\/AA01/);
+    await p.click('[data-act="add"]');
+    await p.fill("#term", "X");
+    await p.locator("#results button").first().click();
+    assert.equal(await p.locator("#addFound").count(), 0);
+    await p.selectOption("#sourceLine", { index: 1 });
+    assert.match(await p.locator("dialog").innerText(), /1\/AA02/);
+    await p.fill("#foundQty", "2");
+    await p.click("#addFound");
+    await arrow("left").tap();
+    await p.getByRole("heading", { name: "Bin AA02" }).waitFor();
+    assert.equal(await q.count(), 0);
     await p.click('[data-act="warehouse"]');
     await p.click('[data-act="visit:C"]');
     await p.click('[data-act="bin:1/CD24"]');
@@ -143,9 +176,9 @@ const assert = require("node:assert/strict");
       1,
     );
     await scan.tap();
-    await p.fill("#code", "AA02");
+    await p.fill("#code", "AA03");
     await p.click('[data-act="find"]');
-    await p.getByRole("heading", { name: "Bin AA02" }).waitFor();
+    await p.getByRole("heading", { name: "Bin AA03" }).waitFor();
     if (process.env.CARD_SCREENSHOT)
       await p.screenshot({ path: process.env.CARD_SCREENSHOT });
     await add.tap();

@@ -59,21 +59,21 @@ const { pathToFileURL } = require("node:url");
     if (process.argv[2]) {
       await click("import");
       await p.locator("#file").setInputFiles(process.argv[2]);
-      await p.getByText(/11,248 products/).waitFor({ timeout: 30000 });
+      await p.getByText(/11,234 products/).waitFor({ timeout: 30000 });
       await click("apply");
     }
     await click("settings");
     await click("import");
-    await p
-      .locator("#file")
-      .setInputFiles({
-        name: "test.csv",
-        mimeType: "text/csv",
-        buffer: Buffer.from(
-          "Product,StockBin,Expected\n6205,1/AA01,9\n6206,1/AA01,1",
-        ),
-      });
+    await p.locator("#file").setInputFiles({
+      name: "test.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from(
+        "Product,StockBin,Expected\n6205,1/AA01,9\n6206,1/AA01,1",
+      ),
+    });
     await click("apply");
+    await click("areas");
+    await p.click('dialog [data-act="area:SKF Area"]');
     await click("visit:A");
     await click("bin:1/AA01");
     await p.fill("#name", "Tester");
@@ -108,7 +108,7 @@ const { pathToFileURL } = require("node:url");
     await p.locator('dialog [data-act^="resave:"]').click();
     assert.match(
       fs.readFileSync(await (await event).path(), "utf8"),
-      /1\/AA01,1\/CD24,7/,
+      /,Stock Bin Transfer,BT,6205,7,1\/AA01,1\/CD24/,
     );
     for (const type of ["audit", "exceptions"])
       assert(fs.readFileSync(await save(type), "utf8").includes("6205"));

@@ -33,25 +33,23 @@ const { chromium } = require("playwright-core"),
     };
     await click("settings");
     await file("import", process.argv[2]);
-    assert.match(await text("dialog"), /11,248 products · 3,469 bins/);
+    assert.match(await text("dialog"), /11,234 products · 3,466 bins/);
     await click("apply");
     const choose = async (name) => {
       await click("areas");
       await p.locator('dialog [data-act="area:' + name + '"]').click();
     };
     const plan = [
-      ["Belts", 252, 67],
-      ["B-Belts", 251, 61],
+      ["Wedge Belts", 292, 122],
+      ["B-Belts", 250, 64],
       ["V-Belts", 468, 44],
-      ["SKF", 2577, 1098],
-      ["Pulleys and Chains", 461, 124],
-      ["Bulk", 71, 24],
-      ["Housings", 235, 111],
-      ["Couplings", 118, 36],
-      ["Gearbox Components", 71, 34],
-      ["Miscellaneous", 6, 4],
-      ["All", 4510, 1600],
+      ["SKF Area", 2876, 1644],
+      ["Pulleys", 229, 76],
+      ["Bulk", 71, 31],
+      ["Housings, Couplings", 358, 220],
+      ["All", 4544, 2201],
     ];
+    assert.equal(await p.locator(".product-choice").count(), 0);
     for (const [name, lines, locations] of plan) {
       await choose(name);
       const totals = await text(".area-info");
@@ -65,49 +63,44 @@ const { chromium } = require("playwright-core"),
         totals,
       );
     }
-    await choose("SKF");
-    assert.match(await text(".choose-area"), /Priority 4 of 10/i);
+    await choose("SKF Area");
     await click("visit:G");
     await p.waitForSelector("#shelves");
-    assert.equal(await p.locator(".bin-tile").count(), 97);
-    assert.equal(await p.locator('[data-act^="bin:1/GA"]').count(), 7);
+    assert.equal(await p.locator('[data-act^="bin:1/GA"]').count(), 24);
     assert.equal(
       await p.locator(".level .slot").nth(5).getAttribute("class"),
-      "slot gap",
+      "slot",
     );
     await click("warehouse");
-    await choose("Housings");
+    await choose("Wedge Belts");
+    await click("rack:W");
+    await p.waitForSelector("#shelves");
+    assert.equal(await p.locator(".bin-tile").count(), 20);
+    await click("warehouse");
+    await choose("Housings, Couplings");
     await click("rack:R");
     await click("bin:1/RD04");
     await p.fill("#name", "Alex");
     await p.click("#apply");
-    assert.equal(await p.locator(".outside").count(), 2);
+    assert.equal(await p.locator(".outside").count(), 0);
     await p.locator(".qty").first().fill("17");
     await click("warehouse");
-    await choose("Couplings");
     await click("rack:R");
     await click("bin:1/RD04");
-    assert.equal(await p.locator(".outside").count(), 1);
+    assert.equal(await p.locator(".outside").count(), 0);
     assert.equal(await p.locator(".qty").first().inputValue(), "17");
     await click("warehouse");
-    await choose("SKF");
-    await click("products");
-    await p
-      .locator("summary")
-      .filter({ hasText: "ROLLING & SPLIT BEARINGS" })
-      .click();
-    await p
-      .locator(".leaf")
-      .filter({ hasText: "DEEP GROOVE BALL BEARINGS" })
-      .click();
-    assert.match(await text(".area-info"), /^389 lines/);
-    await click("resetFilter");
+    await choose("SKF Area");
+    await click("rack:Z");
+    await p.waitForSelector("#shelves");
+    assert.equal(await p.locator(".bin-tile").count(), 60);
+    await click("warehouse");
     await click("rack:X");
     await p.waitForSelector("#shelves");
     await click("warehouse");
     await click("rack:A");
     await p.waitForSelector("#shelves");
-    assert.equal(await p.locator(".bin-tile").count(), 153);
+    assert.equal(await p.locator(".bin-tile").count(), 168);
     assert.deepEqual(await p.locator(".level>span").allTextContents(), [
       "A",
       "B",

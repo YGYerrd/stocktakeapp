@@ -2,9 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   areaOf,
+  plan,
   stockReviews,
   countingScope,
   shelfLayout,
+  shelfPositions,
   adjacentBin,
   assignments,
   fresh,
@@ -49,40 +51,41 @@ test("invalid rows, unknown areas and duplicate products are caught before merge
     row,
     ["", "A"],
     ["1", "A", "", "", "none"],
-    [...row.slice(0, 3), "B2", 0, "SKF"],
+    [...row.slice(0, 3), "B2", 0, "SKF Area"],
     ["3", "1/AA01", "", "", 0, "Invalid"],
   ]);
   assert.equal(p.errors.length, 4);
   assert.equal(p.rows.length, 2);
 });
-test("physical rack rules distinguish shared and out-of-plan locations", () => {
-  const assigned = (bin) => areaOf({ bin });
-  assert.equal(assigned("1/HR01F05"), "Belts");
-  assert.equal(assigned("1/GA01"), "SKF");
-  assert.equal(assigned("1/GB01"), "SKF");
-  assert.equal(assigned("1/BLKA01"), "Bulk");
-  assert.equal(assigned("1/R01A01"), "Other");
-  assert.equal(assigned("1/UPSTAIRS"), "Other");
-  assert.equal(
-    areaOf({ bin: "1/RA02" }, ["SHAFT LOCKING & JOINTS", "LOCKING ASSEMBLIES"]),
-    "Housings",
+test("the seven priorities assign each shelf in the warehouse plan", () => {
+  const expected = [
+    [1, "Wedge Belts", ["HR01F05", "WB01"]],
+    [2, "B-Belts", ["YA01"]],
+    [3, "V-Belts", ["U01"]],
+    [4, "SKF Area", [..."ABCDEFGHIXLZ"].map((r) => r + "A01")],
+    [5, "Pulleys", ["JA01", "KA01"]],
+    [6, "Bulk", ["BLKA01"]],
+    [7, "Housings, Couplings", [..."MQSNPRT"].map((r) => r + "A01")],
+  ];
+  assert.deepEqual(
+    plan.map((p) => [p.priority, p.name]),
+    expected.map(([priority, name]) => [priority, name]),
   );
+  for (const [, name, bins] of expected)
+    for (const code of bins) assert.equal(areaOf({ bin: "1/" + code }), name);
+  for (const code of ["R01A01", "UPSTAIRS", "COUNTER"])
+    assert.equal(areaOf({ bin: "1/" + code }), "Other");
   assert.equal(areaOf({ bin: "1/AA01", area: "V-Belts" }), "V-Belts");
 });
-test("mixed R bins have separate assignments but a single count and export", () => {
+test("mixed R bins use one area, count and export", () => {
   const s = fresh();
   s.rows = preview([header, ["P1", "1/RA02"], ["P2", "1/RA02"]]).rows;
-  const { byArea, byBin } = assignments(
-    s.rows,
-    new Map([["P1", ["GENERAL COUPLINGS", "COUPLINGS"]]]),
-  );
-  assert.deepEqual([...byBin.get("1/RA02")], ["Couplings", "Housings"]);
-  for (const name of ["Couplings", "Housings"]) {
-    const { lines, bins } = byArea.get(name);
-    assert.equal(lines.length, 1);
-    assert.equal(bins.size, 1);
-    lines[0].row.qty = "5";
-  }
+  const { byArea, byBin } = assignments(s.rows, new Map());
+  assert.deepEqual([...byBin.get("1/RA02")], ["Housings, Couplings"]);
+  const { lines, bins } = byArea.get("Housings, Couplings");
+  assert.equal(lines.length, 2);
+  assert.equal(bins.size, 1);
+  for (const line of lines) line.row.qty = "5";
   s.completed["1/RA02"] = { at: "now" };
   assert.deepEqual(
     report(s, "counts")
@@ -234,7 +237,11 @@ test("off-map locations remain reference stock even with legacy overrides", () =
     "R27E01",
     "COUNTER",
   ];
-  const rows = bins.map((b) => ({ product: "P", bin: "1/" + b, area: "SKF" }));
+  const rows = bins.map((b) => ({
+    product: "P",
+    bin: "1/" + b,
+    area: "SKF Area",
+  }));
   for (const onlyBins of [[], rows.map((r) => r.bin)]) {
     const state = fresh();
     state.countAreas.push("Other");
@@ -279,12 +286,14 @@ test("a counted lot moves in full while both source counts stay distinct", () =>
       ["6205", "1/CD24", "3", "B1"],
     ],
   );
-  assert.deepEqual(report(copy, "transfers")[1].slice(0, 5), [
+  assert.deepEqual(report(copy, "transfers")[1], [
+    "",
+    "Stock Bin Transfer",
+    "BT",
     "6205",
-    "B1",
+    "5.75",
     "1/AA01",
     "1/CD24",
-    "5.75",
   ]);
   assert.throws(() => moveLine(s, a, "CE01", master, "x"), /Reopen/);
 });
@@ -305,10 +314,14 @@ test("hidden balances remain untouched on restore and a return cancels transfer"
     "6",
   ]);
   assert.equal(report(copy, "counts").length, 2);
-  assert.deepEqual(report(copy, "transfers")[1].slice(2, 5), [
+  assert.deepEqual(report(copy, "transfers")[1], [
+    "",
+    "Stock Bin Transfer",
+    "BT",
+    "6205",
+    "6",
     "1/AA01",
     "1/MAIN",
-    "6",
   ]);
   assert(countingScope(s).reference.has(hidden));
   delete s.completed[a.bin];
@@ -344,7 +357,7 @@ test("old selections, backups and area overrides resolve to one SKF area", () =>
   ]).rows;
   assert.deepEqual(
     rows.map((r) => r.area),
-    ["SKF", "SKF"],
+    ["SKF Area", "SKF Area"],
   );
   rows[0].area = "C-Belts";
   rows[0].qty = "12";
@@ -353,10 +366,84 @@ test("old selections, backups and area overrides resolve to one SKF area", () =>
     countingScope({ ...state, countAreas: ["C-Belts"] }).active.length,
     2,
   );
-  assert.equal(areaOf(rows[0]), "SKF");
-  assert.deepEqual(restore(state).countAreas, ["SKF"]);
+  assert.equal(areaOf(rows[0]), "SKF Area");
+  assert.deepEqual(restore(state).countAreas, ["SKF Area"]);
   assert.equal(state.rows[0].qty, "12");
   assert.deepEqual(countingScope({ ...state, onlyBins: ["1/GA01"] }).active, [
     rows[0],
   ]);
+});
+
+test("navigation fills shelf gaps without adding stock or crossing bays", () => {
+  const positions = [
+    ...shelfPositions([
+      "1/AA01",
+      "1/AA03",
+      "1/AB03",
+      "1/U03",
+      "1/HR01B03",
+      "1/HR02B01",
+      "1/MAIN",
+    ]),
+  ];
+  assert.equal(adjacentBin(positions, "1/AA01", 1, 0), "1/AA02");
+  assert.equal(adjacentBin(positions, "1/AA02", 0, 1), "1/AB02");
+  assert.ok(positions.includes("1/U02"));
+  assert.ok(positions.includes("1/HR01B02"));
+  assert.ok(!positions.includes("1/HR02B02"));
+  assert.ok(!positions.includes("1/MAIN"));
+  const state = load();
+  state.activeBin = "1/AA02";
+  assert.equal(restore(state).rows.length, 1);
+});
+
+test("a destination count moves the chosen source lot into an unlisted shelf bin", () => {
+  const s = load();
+  const source = s.rows[0];
+  source.bin = "1/MAIN";
+  source.note = "Checked";
+  const other = { ...source, batch: "B2", qty: "8" };
+  s.rows.push(other);
+  const targets = new Set([...master, "1/GA06"]);
+  assert.throws(
+    () => moveLine(s, source, "GA06", targets, "time", "0"),
+    /quantity/,
+  );
+  assert.equal(source.qty, "");
+  moveLine(s, source, "GA06", targets, "time", "3");
+  assert.equal(s.rows.length, 2);
+  assert.equal(other.bin, "1/MAIN");
+  assert.equal(source.note, "Checked");
+  assert.equal(s.audit[0].qty, "3");
+  s.completed["1/GA06"] = { at: "now" };
+  const copy = restore(JSON.parse(JSON.stringify(s)), master);
+  assert.deepEqual(
+    report(copy, "counts")
+      .slice(1)
+      .map((r) => r.slice(0, 4)),
+    [["6205", "1/MAIN", "3", "B1"]],
+  );
+  assert.deepEqual(report(copy, "transfers")[1], [
+    "",
+    "Stock Bin Transfer",
+    "BT",
+    "6205",
+    "3",
+    "1/MAIN",
+    "1/GA06",
+  ]);
+});
+
+test("count export keeps optional batch and reason separate from transfer defaults", () => {
+  const s = load();
+  const line = s.rows[0];
+  line.qty = "3";
+  line.reason = "Recount";
+  moveLine(s, line, "CD24", master, "now");
+  s.completed[line.bin] = { at: "now" };
+  assert.deepEqual(report(s, "counts"), [
+    ["Product", "StockBin", "QuantityCounted", "ProductBatch", "Reason"],
+    ["6205", "1/AA01", "3", "B1", "Recount"],
+  ]);
+  assert.equal(report(s, "transfers")[1][2], "BT");
 });

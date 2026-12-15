@@ -40,6 +40,9 @@ import {
   plan,
   rackOf,
   shelfLayout,
+  shelfPositions,
+  isShelfCode,
+  areaOf,
   shelfAddress,
   adjacentBin,
   fresh,
@@ -124,6 +127,7 @@ let reference, searchList, stockByProduct;
 let state,
   bins,
   ordered,
+  navigable,
   index,
   byArea,
   byBin,
@@ -136,8 +140,6 @@ let state,
   importPlan;
 let page = "warehouse",
   area = "",
-  family = "",
-  category = "",
   rack = "",
   bay;
 const current = () => bins.get(state.activeBin) || [];
@@ -197,20 +199,34 @@ function reindex() {
     partition.active.filter((r) => isMappedBin(r.bin)),
     families,
   ));
+  // Keep ordered limited to countable stock for Next and export.
+  const enabled = new Set(state.countAreas ?? areas);
+  const exact = new Set(state.onlyBins || []);
+  const occupied = new Set(state.rows.map((r) => short(r.bin)));
+  const candidates = new Set([...binCodes, ...ordered, ...exact]);
+  if (isShelfCode(state.activeBin)) candidates.add(state.activeBin);
+  for (const b of shelfPositions(candidates)) {
+    const name = areaOf({ bin: b });
+    if (
+      occupied.has(short(b)) ||
+      (exact.size ? !exact.has(b) : !enabled.has(name))
+    )
+      continue;
+    bins.set(b, []);
+    byArea.get(name).bins.add(b);
+    byArea.get("All").bins.add(b);
+    byBin.set(b, new Set([name]));
+  }
+  navigable = [...bins.keys()].sort((a, b) =>
+    collator.compare(short(a), short(b)),
+  );
   if (!area || !byArea.get(area)?.bins.size)
     area = areas.find((a) => byArea.get(a).bins.size) || "All";
 }
 function scope() {
   const section = byArea.get(area);
-  let hits = section.bins;
-  const matching = section.lines.filter(
-    (line) =>
-      (!family || line.group === family) &&
-      (!category || line.category === category),
-  );
-  if (family) hits = new Set(matching.map((line) => line.bin));
-  matchingRows = new Set(matching.map((line) => line.row));
-  visible = ordered.filter((b) => hits.has(b));
+  matchingRows = new Set(section.lines.map((line) => line.row));
+  visible = navigable.filter((b) => section.bins.has(b));
   if (!visible.some((b) => rackOf(b) === rack)) rack = rackOf(visible[0] || "");
   selected =
     page === "count" && !isMappedBin(state.activeBin)
@@ -220,24 +236,26 @@ function scope() {
 function focusBin(b) {
   if (!byArea.get(area).bins.has(b)) {
     area = byBin.get(b)?.values().next().value || "All";
-    family = category = "";
   }
-  if (family && !visible.includes(b)) family = category = "";
   rack = rackOf(b);
 }
 function chooseArea(name) {
   modal.close();
   area = name;
-  family = category = rack = "";
+  rack = "";
 
   render();
 }
 function areaMenu() {
   return (
     '<div class="areas">' +
-    [...plan, { name: "All", title: "All counting locations" }]
+    [
+      ...plan,
+      { name: "Other", title: "Other locations" },
+      { name: "All", title: "All counting locations" },
+    ]
       .filter(({ name }) => byArea.get(name).bins.size)
-      .map(({ name, title, racks, priority }) => {
+      .map(({ name, title, priority }) => {
         const section = byArea.get(name);
         return btn(
           "area:" + name,
@@ -245,10 +263,7 @@ function areaMenu() {
             (priority || icon(name === "All" ? "warehouse" : "layers")) +
             '</span><span class="area-title">' +
             esc(title || name) +
-            "<small>" +
-            (racks ? "Rack " + racks + " · " : "") +
-            count(section.bins.size) +
-            " bins</small></span>" +
+            "</span>" +
             (area === name ? icon("check") : icon("chevron-right")),
           "area-row " + (area === name ? "chosen" : ""),
           'aria-pressed="' +
@@ -261,48 +276,13 @@ function areaMenu() {
     "</div>"
   );
 }
-function productMenu() {
-  const groups = new Map();
-  for (const line of byArea.get(area).lines) {
-    if (!groups.has(line.group)) groups.set(line.group, new Map());
-    const branch = groups.get(line.group);
-    branch.set(line.category, (branch.get(line.category) || 0) + 1);
-  }
-  const choice = (group, selectedCategory, title, n) =>
-    btn(
-      "productFilter:" + JSON.stringify([group, selectedCategory]),
-      "<span>" + esc(title) + "</span><b>" + count(n) + "</b>",
-      "leaf " +
-        (family === group && category === selectedCategory ? "chosen" : ""),
-    );
-  const total = (map) => [...map.values()].reduce((a, b) => a + b, 0);
-  popup(
-    "Product groups",
-    "<p>Find bins by product type. Numbers show count lines.</p>" +
-      choice("", "", "All products", byArea.get(area).lines.length) +
-      [...groups]
-        .sort((a, b) => total(b[1]) - total(a[1]))
-        .map(
-          ([group, branch]) =>
-            "<details " +
-            (family === group ? "open" : "") +
-            "><summary>" +
-            esc(group) +
-            " · " +
-            count(total(branch)) +
-            "</summary>" +
-            choice(group, "", "All in group", total(branch)) +
-            [...branch]
-              .sort((a, b) => b[1] - a[1])
-              .map(([name, n]) => choice(group, name, name, n))
-              .join("") +
-            "</details>",
-        )
-        .join(""),
-  );
-}
 function openBin(b, after) {
   fromProducts = page === "directory" || !isMappedBin(b);
+  if (!bins.has(b) && b && findBin(b) === b) {
+    state.activeBin = b;
+    undo = null;
+    reindex();
+  }
   if (!bins.has(b)) return toast("Bin is not in this assignment.");
   if (state.activeBin !== b) undo = null;
   state.activeBin = b;
@@ -315,10 +295,10 @@ function openBin(b, after) {
 function go(to, after) {
   if (to !== "count") fromProducts = false;
   page = to;
-  if (page === "count" && current().length) {
+  if (page === "count" && bins.has(state.activeBin)) {
     focusBin(state.activeBin);
   }
-  if (page === "count" && !current().length) {
+  if (page === "count" && !bins.has(state.activeBin)) {
     page = "warehouse";
     toast("Select a bin to start counting.");
   }
@@ -389,6 +369,7 @@ function rackMap(active) {
   return `<svg class="map" viewBox="0 0 568 516" aria-label="Warehouse rack layout">
   ${block("HR", 72, 12, 120, 61)}<rect x="87" y="29" width="90" height="46" fill="var(--paper)" pointer-events="none"/>
   <text x="132" y="55" pointer-events="none">HR</text>
+  ${block("W", 216, 12, 26, 61)}
   ${block("T", 6, 103, 31, 94)}${block("X", 3, 238, 51, 41)}${block("Y", 3, 317, 51, 41)}${block("Y", 3, 393, 51, 41)}
   ${["R", "P", "N", "K", "J", "I", "H", "G", "F", "E", "D", "C", "B", "A"].map((r, i) => block(r, 72, 87 + Math.floor(i / 2) * 56 + (i % 2) * 22, 174)).join("")}
   ${["S", "Q", "M", "BLK"].map((r, i) => block(r, 358, 87 + Math.floor(i / 2) * 56 + (i % 2) * 22, 195))}
@@ -405,8 +386,7 @@ function warehouse() {
   <section class="sidebar"><h2>Stocktake areas</h2>${areaMenu()}</section>
   <section class="floor"><div class="pad">
   ${btn("areas", "<span><small>" + (meta ? "Priority " + meta.priority + " of " + plan.length : "Stocktake area") + "</small><strong>" + esc(name) + "</strong></span>" + icon("chevron-down"), "choose-area", 'aria-label="Choose area: ' + esc(name) + '"')}
-  <div class="area-info">${count(matchingRows.size)} lines · ${count(visible.length)} locations${meta ? " · " + meta.groups + (meta.groups === "1" ? " counting group" : " counting groups") : ""}</div>
-  <div class="products">${btn("products", icon("layers") + "<span>" + esc(category || family || "All product groups") + "</span>" + icon("chevron-down"), "product-choice")}${family ? btn("resetFilter", icon("x"), "plain", 'aria-label="Clear product filter"') : ""}</div>
+  <div class="area-info">${count(matchingRows.size)} lines · ${count(visible.length)} locations</div>
   </div>
   <div class="plan">${rackMap(racks)}</div>
   <div class="legend"><span>Last used</span><span>Assigned</span><span>Outside selection</span></div>
@@ -430,7 +410,13 @@ function rackCards(racks) {
 function binTile(b) {
   const done = completed(b);
   const started = bins.get(b).some((r) => valid(r.qty));
-  const status = done ? "Done" : started ? "Started" : "Open";
+  const status = !bins.get(b).length
+    ? "No products"
+    : done
+      ? "Done"
+      : started
+        ? "Started"
+        : "Open";
   return btn(
     "bin:" + b,
     "<b>" + esc(label(b)) + "</b><span>" + status + "</span>",
@@ -477,7 +463,6 @@ function shelfPage() {
   return `<div class="shelf-page">
     ${btn("warehouse", icon("chevron-left") + "Warehouse · " + esc(area), "plain return")}
     <div class="row"><h1>Rack ${esc(rack)}</h1>${btn("scan", icon("scan-barcode") + "Scan bin", "primary")}</div>
-    ${family ? "<small>" + esc(category || family) + "</small>" : ""}
     ${bays.size > 1 ? '<div class="bays">' + [...bays.keys()].map((name) => btn("bay:" + name, esc(name || "Other codes"), name === bay ? "current" : "")).join("") + "</div>" : ""}
     <div class="shelf-tools"><span class="key open-key">Open</span><span class="key partial-key">Started</span><span class="key done-key">Done</span>
     ${btn("outstanding", "Open only", "toggle", 'aria-pressed="false"')}</div>
@@ -537,11 +522,9 @@ function nextBin() {
   const pending = visible
     .slice(from + 1)
     .concat(visible.slice(0, from))
-    .filter((b) => !completed(b));
+    .filter((b) => bins.get(b).length && !completed(b));
   if (pending.length)
     return pending.find((b) => rackOf(b) === rack) || pending[0];
-  // A product filter should never send a counter into an unrelated assignment.
-  if (family) return;
   for (const name of areas) {
     const next = ordered.find(
       (b) => byArea.get(name).bins.has(b) && !completed(b),
@@ -718,6 +701,34 @@ const destinations = [...binCodes].sort(
   new Intl.Collator("en", { numeric: true }).compare,
 );
 
+function transferCount(row, destination, quantity) {
+  const i = index.get(row);
+  // Add product can target a shelf gap that isn't in the master directory.
+  const codes =
+    destination === state.activeBin && bins.has(destination)
+      ? new Set([...binCodes, destination])
+      : binCodes;
+  moveLine(state, row, destination, codes, now(), quantity);
+  undo = null;
+  reindex();
+  const target = key(row.bin);
+  const visibleTarget = bins.get(target)?.includes(row);
+  state.activeBin = visibleTarget ? target : "";
+  persist(state, [i]);
+  if (visibleTarget) {
+    openBin(target, () => {
+      $("q" + i)
+        .closest("article")
+        .classList.add("located");
+      $("q" + i).scrollIntoView({ block: "center" });
+    });
+  } else {
+    modal.close();
+    go("warehouse");
+  }
+  toast(row.product + " moved to " + row.bin);
+}
+
 function chooseDestination(i) {
   const row = state.rows[i];
   if (!row || !current().includes(row) || completed(state.activeBin)) return;
@@ -809,20 +820,7 @@ function chooseDestination(i) {
         : "Move " + row.qty + " to " + target;
   }
   input.oninput = update;
-  submit.onclick = () => {
-    moveLine(state, row, input.value, binCodes, now());
-    undo = null;
-    reindex();
-    state.activeBin = key(row.bin);
-    persist(state, [i]);
-    openBin(state.activeBin, () => {
-      $("q" + i)
-        .closest("article")
-        .classList.add("located");
-      $("q" + i).scrollIntoView({ block: "center" });
-    });
-    toast(row.product + " moved to " + row.bin);
-  };
+  submit.onclick = () => transferCount(row, input.value);
   update();
   input.focus();
 }
@@ -882,7 +880,9 @@ function countPage() {
     .join("")}
     ${locked || !canAdd ? "" : btn("add", '<span class="add-symbol">' + icon("plus") + "</span><span><strong>Add product</strong><small>Search catalogue for bin " + esc(label(b)) + "</small></span>" + icon("chevron-right"), "add-product-card", 'aria-label="Add product"')}
   </section>
-  <div class="dock">${btn("undo", icon("undo-2") + "Undo", "plain", undo ? "" : "disabled")}
+  ${
+    rows.length
+      ? `<div class="dock">${btn("undo", icon("undo-2") + "Undo", "plain", undo ? "" : "disabled")}
   ${
     locked
       ? btn("reopen", "Reopen", "soft") +
@@ -897,7 +897,9 @@ function countPage() {
             : btn("settings", "Export", "primary"))
       : btn("empty", "Empty bin", "soft") +
         btn("complete", icon("check") + "Complete", "primary")
-  }</div></div>`;
+  }</div>`
+      : ""
+  }</div>`;
 }
 function audit(action, r = {}) {
   state.audit.push({
@@ -956,7 +958,7 @@ function edit(i, q, typing = false) {
 function finish(empty) {
   const b = state.activeBin,
     rows = current();
-  if (completed(b)) return;
+  if (!rows.length || completed(b)) return;
   const missing = rows.find((r) => !valid(r.qty));
   if (!empty && missing) {
     focusProduct($("q" + index.get(missing)));
@@ -1154,7 +1156,7 @@ function locate(row) {
 function foundAt(i) {
   const [code] = searchList[i];
   const previous =
-    current().length && !completed(state.activeBin)
+    bins.has(state.activeBin) && !completed(state.activeBin)
       ? label(state.activeBin)
       : "";
   popup(
@@ -1242,89 +1244,125 @@ function stockLine(r) {
     <small>${hidden ? "Backroom" : "Counting area"}${r.batch ? " · Batch " + esc(r.batch) : ""}</small></div>
     <div><b>${esc(r.originalBin ? r.qty || "Uncounted" : r.expected || "Unknown")}</b><small>${r.originalBin ? "Moved" : "Recorded"}</small></div></div>`;
 }
-function pick(i, lotIndex = 0) {
+function pick(i, selected) {
   const [product, description, location] = searchList[i];
   const entries = stockByProduct.get(key(product)) || [];
-  const lots = [...new Set(entries.map((r) => key(r.batch)))];
-  const batch = lots[lotIndex] || "";
-  const rows = entries.filter((r) => key(r.batch) === batch);
-  const movedOut = rows.find(
-    (r) => r.originalBin && key(r.originalBin) === state.activeBin,
-  );
-  if (movedOut) {
-    popup(
-      "Already moved",
-      "<p>" +
-        esc(product) +
-        " was moved to " +
-        esc(movedOut.bin) +
-        ". Edit the count there or return it before adding more.</p>" +
-        btn(
-          "bin:" + key(movedOut.bin),
-          "Open " + esc(movedOut.bin),
-          "primary wide",
-        ),
-    );
-    return;
-  }
-  const duplicate = rows.find(
-    (r) => key(r.bin) === state.activeBin && !reference.has(r),
-  );
-  const sources = rows.filter((r) => !r.extra && r !== duplicate && nonzero(r));
-  const back = sources.filter((r) => reference.has(r));
-  const total = back.reduce((sum, r) => sum + Number(r.expected), 0);
-  const balance = back.some((r) => !r.expected)
-    ? "Unknown"
-    : total.toLocaleString("en-AU", { maximumFractionDigits: 12 });
-  const select =
-    lots.length > 1
-      ? '<label class="lot">Batch<select id="batch">' +
-        lots
+  const source = entries.length === 1 ? entries[0] : selected;
+  const target = state.activeBin;
+  const here = source && short(source.bin) === short(target);
+  const locked = source && completed(key(source.bin));
+  const returning =
+    source?.originalBin && short(source.originalBin) === short(target);
+  const sourceLabel = (r) =>
+    [
+      label(key(r.bin)),
+      r.batch && "Batch " + r.batch,
+      r.originalBin && "from " + r.originalBin,
+      valid(r.qty) ? "Counted " + r.qty : "Expected " + (r.expected || "—"),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  const chooser =
+    entries.length > 1
+      ? '<label class="found-label" for="sourceLine">Source bin and batch</label><select id="sourceLine"><option value="">Choose a stock line</option>' +
+        entries
           .map(
-            (v, n) =>
+            (r) =>
               '<option value="' +
-              n +
+              index.get(r) +
               '" ' +
-              (n === lotIndex ? "selected" : "") +
+              (r === source ? "selected" : "") +
               ">" +
-              esc(v || "No batch") +
+              esc(sourceLabel(r)) +
               "</option>",
           )
           .join("") +
-        "</select></label>"
+        "</select>"
       : "";
+  const title =
+    '<div class="found-title"><strong>' +
+    esc(product) +
+    "</strong><small>" +
+    esc(description) +
+    "</small></div>";
+  let body = "";
+  if (here) {
+    body =
+      "<p>Already listed in this bin.</p>" +
+      btn(
+        "existing:" + index.get(source),
+        "Edit existing count",
+        "primary wide",
+      );
+  } else if (locked) {
+    body =
+      "<p>Reopen " +
+      esc(source.bin) +
+      " before moving this count.</p>" +
+      btn("bin:" + key(source.bin), "Open " + esc(source.bin), "primary wide");
+  } else if (source || !entries.length) {
+    const sameLot =
+      source &&
+      current().some(
+        (r) =>
+          key(r.product) === key(product) && key(r.batch) === key(source.batch),
+      );
+    const action = !source
+      ? "Add product"
+      : returning
+        ? "Return to " + label(target)
+        : "Move to " + label(target);
+    body =
+      (source
+        ? stockLine(source)
+        : "<p>No stock line in this upload. This will be added as unexpected stock.</p>" +
+          (location
+            ? "<small>Catalogue location · " + esc(location) + "</small>"
+            : "")) +
+      '<label class="found-label" for="foundQty">Quantity counted in ' +
+      esc(label(target)) +
+      "</label>" +
+      '<input id="foundQty" inputmode="decimal" maxlength="24" placeholder="Enter quantity" autocomplete="off" value="' +
+      esc(source?.qty || "") +
+      '">' +
+      (source
+        ? '<p class="review-note">' +
+          (returning
+            ? "Returning to the original bin cancels this transfer."
+            : "Move the entire line from " +
+              esc(source.bin) +
+              " to " +
+              esc(target) +
+              ". No count will remain on this line in " +
+              esc(source.bin) +
+              ".") +
+          (sameLot ? " Keep the existing count in this bin separate." : "") +
+          "</p>"
+        : "") +
+      '<button class="primary wide" id="addFound">' +
+      esc(action) +
+      "</button>";
+  }
   popup(
-    "Unexpected product",
-    `
-    <div class="found-title"><strong>${esc(product)}</strong><small>${esc(description)}</small></div>
-    ${select}
-    ${lots.length === 1 && batch ? "<small>Batch " + esc(batch) + "</small>" : ""}
-    ${back.length ? `<div class="balance">${icon("warehouse")}<div><strong>${balance} recorded in the backroom</strong><small>From the stocktake upload</small></div></div>` : ""}
-    ${sources.length ? sources.map(stockLine).join("") : "<p>No non-zero stock recorded elsewhere in this upload.</p>"}
-    ${location && !rows.some((r) => r.originalBin) ? "<small>Catalogue location · " + esc(location) + "</small>" : ""}
-    ${
-      duplicate
-        ? "<p>Already listed in this bin.</p>" +
-          btn(
-            "existing:" + index.get(duplicate),
-            "Edit existing count",
-            "primary wide",
-          )
-        : `<label class="found-label" for="foundQty">Quantity found in ${esc(label(state.activeBin))}</label>
-    <input id="foundQty" inputmode="decimal" maxlength="24" placeholder="Enter quantity" autocomplete="off">
-    ${sources.length ? '<p class="review-note">Count only what you see here. Check the other locations before exporting. No stock will be subtracted automatically.</p>' : ""}
-    <button class="primary wide" id="addFound">Add to counted list</button>`
-    }
-    <button class="wide" id="backSearch">Back to search</button>`,
+    entries.length ? "Move product" : "Add product",
+    title +
+      chooser +
+      body +
+      '<button class="wide" id="backSearch">Back to search</button>',
   );
-  if ($("batch")) $("batch").onchange = (e) => pick(i, +e.target.value);
+  if ($("sourceLine"))
+    $("sourceLine").onchange = (e) =>
+      pick(
+        i,
+        e.target.value === "" ? undefined : state.rows[Number(e.target.value)],
+      );
   $("backSearch").onclick = () => {
     document.querySelector('[data-act="add"]').click();
     $("term").value = product;
     searchProducts();
   };
-  if (duplicate) return;
   const input = $("foundQty");
+  if (!input) return;
   $("addFound").onclick = () => {
     const qty = input.value.trim();
     if (!valid(qty) || Number(qty) <= 0) {
@@ -1332,20 +1370,20 @@ function pick(i, lotIndex = 0) {
       input.reportValidity();
       return;
     }
-    if (
-      completed(state.activeBin) ||
-      current().some(
-        (r) => key(r.product) === key(product) && key(r.batch) === batch,
-      )
-    )
-      return;
+    if (state.activeBin !== target || completed(target)) return;
+    if (source) return transferCount(source, target, qty);
+    if (stockByProduct.has(key(product))) return;
     const r = {
       product,
       description,
-      bin: current()[0].bin,
-      batch: rows[0]?.batch || "",
+      bin: current()[0]?.bin ?? target,
+      foundInEmptyBin:
+        !current().length || current().some((r) => r.foundInEmptyBin),
+      batch: "",
       extra: true,
-      atTransferBin: current().every((r) => r.originalBin || r.atTransferBin),
+      atTransferBin:
+        current().length > 0 &&
+        current().every((r) => r.originalBin || r.atTransferBin),
       qty,
       updatedAt: now(),
       enteredBy: state.operator,
@@ -1384,6 +1422,7 @@ function chooseLocations() {
       .filter((r) => !r.extra && isMappedBin(sourceBin(r)))
       .map((r) => key(sourceBin(r))),
   );
+  for (const b of shelfPositions(binCodes)) available.add(b);
   function update() {
     countAreas = [...modal.querySelectorAll("input:checked")].map(
       (el) => el.value,
@@ -1397,7 +1436,9 @@ function chooseLocations() {
           .map((b) => (available.has(b) ? b : "1/" + b)),
       ),
     ];
-    const unknown = onlyBins.filter((b) => !available.has(b));
+    const unknown = onlyBins.filter(
+      (b) => !available.has(b) && !isShelfCode(b),
+    );
     const { active, reference: ref } = countingScope(
       { ...state, countAreas, onlyBins },
       families,
@@ -1409,15 +1450,15 @@ function chooseLocations() {
     );
     const message = unknown.length
       ? "Unknown or off-map bin · " + unknown.join(", ")
-      : !active.length
-        ? "Select at least one stocked bin."
+      : !active.length && !onlyBins.length && !countAreas.length
+        ? "Select at least one area or bin."
         : worked
           ? "Keep " + worked.bin + " visible. It already has counting work."
           : "";
     $("scopeSummary").textContent =
       message ||
       count(group(active).size) +
-        " visible bins · " +
+        " bins with products · " +
         count(ref.size) +
         " backroom lines";
     $("saveScope").disabled = !!message;
@@ -1435,7 +1476,7 @@ function chooseLocations() {
       if (reference.has(r)) delete state.completed[key(r.bin)];
     state.countAreas = countAreas;
     state.onlyBins = onlyBins;
-    family = category = area = "";
+    area = "";
     reindex();
     if (!bins.has(state.activeBin)) state.activeBin = "";
     undo = null;
@@ -1693,13 +1734,13 @@ function replace(s) {
   state = s;
   undo = null;
 
-  area = family = category = rack = "";
+  area = rack = "";
   persist(state, "all");
   reindex();
   scope();
   modal.close();
   if (state.activeBin && bins.has(state.activeBin)) openBin(state.activeBin);
-  else go(ordered.length ? "warehouse" : "settings");
+  else go(state.rows.length && navigable.length ? "warehouse" : "settings");
 }
 $("file").onchange = async (e) => {
   const file = e.target.files[0];
@@ -1776,7 +1817,19 @@ $("file").onchange = async (e) => {
 };
 function findBin(code) {
   const b = key(code);
-  return bins.has(b) ? b : bins.has("1/" + b) ? "1/" + b : null;
+  if (bins.has(b)) return b;
+  const full = "1/" + short(b);
+  if (bins.has(full)) return full;
+  if (
+    !isShelfCode(b) ||
+    !byArea.get(areaOf({ bin: full })) ||
+    state.rows.some((r) => short(r.bin) === short(b))
+  )
+    return null;
+  const allowed = state.onlyBins?.length
+    ? state.onlyBins.includes(full)
+    : (state.countAreas ?? areas).includes(areaOf({ bin: full }));
+  return allowed ? full : null;
 }
 async function scan() {
   if (PDNative.isNative) {
@@ -1842,13 +1895,6 @@ document.addEventListener("click", async (e) => {
     if (act === "close") modal.close();
     if (act === "areas") popup("Stocktake areas", areaMenu());
     if (act === "area") chooseArea(arg);
-    if (act === "products") productMenu();
-    if (act === "productFilter" || act === "resetFilter") {
-      [family, category] = act === "resetFilter" ? ["", ""] : JSON.parse(arg);
-
-      modal.close();
-      render();
-    }
     if (act === "rack" || act === "visit") showRack(arg);
     if (act === "returnRack") showRack(rack, true);
     if (act === "pan") {
@@ -1915,7 +1961,7 @@ document.addEventListener("click", async (e) => {
       undo = null;
       persist(state, "all");
       reindex();
-      if (!current().length) {
+      if (!bins.has(state.activeBin)) {
         state.activeBin = "";
         persist(state);
         go("warehouse");
@@ -2043,7 +2089,7 @@ async function start() {
   reindex();
   scope();
   if (state.activeBin && bins.has(state.activeBin)) openBin(state.activeBin);
-  else go(ordered.length ? "warehouse" : "settings");
+  else go(state.rows.length && navigable.length ? "warehouse" : "settings");
 }
 (portable ? portable.run(start) : start()).catch(
   (err) =>
