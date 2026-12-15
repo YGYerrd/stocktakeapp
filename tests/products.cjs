@@ -34,7 +34,8 @@ const assert = require("node:assert/strict");
     await results.first().locator(".destination").first().click();
     await p.fill("#name", "Tester");
     await p.click("#apply");
-    assert.equal(await p.locator("h1").innerText(), "Bin AA01");
+    assert.equal(await p.locator("h1").innerText(), "AA01");
+    assert.equal(await p.locator("h1").getAttribute("aria-label"), "Bin AA01");
     assert.equal(
       await p.locator(":focus").getAttribute("aria-label"),
       "Quantity for 608-2Z",
@@ -77,7 +78,8 @@ const assert = require("node:assert/strict");
       ["CD18", "CD19"],
     );
     await results.first().locator(".destination").nth(1).click();
-    assert.equal(await p.locator("h1").innerText(), "Bin CD19");
+    assert.equal(await p.locator("h1").innerText(), "CD19");
+    assert.equal(await p.locator("h1").getAttribute("aria-label"), "Bin CD19");
     assert.equal(
       await p.locator(":focus").getAttribute("aria-label"),
       "Quantity for 32315_TIM",

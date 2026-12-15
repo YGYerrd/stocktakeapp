@@ -1,0 +1,47 @@
+.local-tools {
+  background: #242424;
+  color: #fff;
+  font-size: 13px;
+}
+.local-tools .wrap {
+  height: auto;
+  min-height: 44px;
+  gap: 12px;
+  padding: 5px 0;
+}
+.local-tools span {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  line-height: 1.4;
+}
+.local-tools svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.local-tools button {
+  background: #393939;
+  color: white;
+  min-height: 34px;
+  font-size: 13px;
+  padding: 0 12px;
+}
+.local-tools button:hover {
+  background: #505050;
+}
+.local-tools button svg {
+  color: #ff994f;
+}
+.local-tools span svg {
+  color: #ff994f;
+}
+@media (max-width: 779px) {
+  .local-tools .wrap {
+    justify-content: center;
+    gap: 5px;
+  }
+  .local-tools span {
+    font-size: 12px;
+  }
+}

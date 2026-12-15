@@ -14,18 +14,18 @@ const assert = require("node:assert/strict");
     p.setDefaultTimeout(4000);
     const stock = [
       ["Product", "StockBin", "Expected", "Description"],
+      ...["0", "1", "27B2B", "MAIN", "MEZ01A01", "UPSTAIRS", "R27E01"].map(
+        (code) => ["Back", "1/" + code, "4", "Part"],
+      ),
       ...Array.from({ length: 8 }, (_, i) => [
         "P" + i,
         "1/AA01",
         "12",
         "Bearing " + i,
       ]),
-      ...["AA02", "AB02", "AB01"].map((code) => [
-        "X",
-        "1/" + code,
-        "1",
-        "Part",
-      ]),
+      ...["AA02", "AB02", "AB01", "CD23", "CD24", "CE01", "CE02"].map(
+        (code) => ["X", "1/" + code, "1", "Part"],
+      ),
     ];
     for (const [name, data] of Object.entries({
       stock,
@@ -40,10 +40,40 @@ const assert = require("node:assert/strict");
       );
     }
     await p.goto("http://127.0.0.1:4312");
-    await p.click(".rack-card");
+    await p.click(".choose-area");
+    await p.click('dialog [data-act="area:All"]');
+    assert.deepEqual(await p.locator(".rack-card").allTextContents(), [
+      "A",
+      "C",
+    ]);
+    await p.click('[data-act="visit:A"]');
     await p.click('[data-act="bin:1/AA01"]');
     await p.fill("#name", "Tester");
     await p.click("#apply");
+    const arrow = (name) => p.locator('[data-direction="' + name + '"]');
+    assert.equal(await p.locator(".swipe-target").count(), 4);
+    assert(await arrow("left").isDisabled());
+    assert(await arrow("up").isDisabled());
+    assert(await arrow("down").isEnabled());
+    assert(await arrow("right").isEnabled());
+    await arrow("down").tap();
+    await p.getByRole("heading", { name: "Bin AB01" }).waitFor();
+    assert(await arrow("down").isDisabled());
+    await arrow("up").tap();
+    await p.getByRole("heading", { name: "Bin AA01" }).waitFor();
+    await arrow("right").tap();
+    await p.getByRole("heading", { name: "Bin AA02" }).waitFor();
+    await arrow("left").tap();
+    await p.getByRole("heading", { name: "Bin AA01" }).waitFor();
+    const nav = p.getByRole("group", { name: "Bin navigation" });
+    assert.equal(await nav.locator("h1").count(), 1);
+    await nav.getByText("Swipe or tap to change bin").waitFor();
+    if (process.env.SWIPE_SCREENSHOT)
+      await p.evaluate(() =>
+        Promise.all(document.getAnimations().map((a) => a.finished)),
+      );
+    if (process.env.SWIPE_SCREENSHOT)
+      await p.screenshot({ path: process.env.SWIPE_SCREENSHOT });
     const q = p.locator(".qty");
     assert.equal(
       await p.locator(".expected").first().innerText(),
@@ -92,6 +122,43 @@ const assert = require("node:assert/strict");
     await swipe(0, 85, "AA01");
     assert.equal(await q.first().inputValue(), "0");
     assert.equal(await text.inputValue(), "Check");
+    await p.click('[data-act="warehouse"]');
+    await p.click('[data-act="visit:C"]');
+    await p.click('[data-act="bin:1/CD24"]');
+    await swipe(-85, 0, "CE01");
+    await swipe(85, 0, "CD24");
+    await arrow("right").tap();
+    await p.getByRole("heading", { name: "Bin CE01", exact: true }).waitFor();
+    await arrow("left").tap();
+    await p.getByRole("heading", { name: "Bin CD24", exact: true }).waitFor();
+    const scan = p.getByRole("button", { name: "Scan barcode" });
+    const add = p.getByRole("button", { name: "Add product", exact: true });
+    assert.equal(await p.locator(".bin-tools [data-act=add]").count(), 0);
+    assert.equal(
+      await p
+        .locator(
+          ".count-panel section > article + .add-product-card:last-child",
+        )
+        .count(),
+      1,
+    );
+    await scan.tap();
+    await p.fill("#code", "AA02");
+    await p.click('[data-act="find"]');
+    await p.getByRole("heading", { name: "Bin AA02" }).waitFor();
+    if (process.env.CARD_SCREENSHOT)
+      await p.screenshot({ path: process.env.CARD_SCREENSHOT });
+    await add.tap();
+    await p.locator("#term").waitFor();
+    await p.keyboard.press("Escape");
+    await q.first().fill("1");
+    await p.click('[data-act="complete"]');
+    await p.locator('[data-act="reopen"]').waitFor();
+    assert.equal(await add.count(), 0);
+    assert(await scan.isVisible());
+    p.once("dialog", (dialog) => dialog.accept());
+    await p.click('[data-act="reopen"]');
+    assert(await add.isVisible());
     console.log("Counting gestures, centring and notes passed.");
   } finally {
     await browser.close();

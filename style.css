@@ -413,6 +413,40 @@ article {
   padding: 18px 22px;
   overflow-wrap: anywhere;
 }
+.bin-state {
+  margin: 0 0 10px;
+}
+.add-product-card {
+  display: flex;
+  width: 100%;
+  padding: 18px clamp(14px, 3vw, 22px);
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 14px 14px;
+  text-align: left;
+  white-space: normal;
+  font-size: 16px;
+  scroll-margin-bottom: 90px;
+}
+.add-product-card small {
+  display: block;
+  margin-top: 4px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.add-product-card > svg {
+  margin-left: auto;
+  flex: none;
+}
+.add-symbol {
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  border-radius: 10px;
+  flex: none;
+  width: 40px;
+  height: 40px;
+}
 article + article {
   border-top: 1px solid var(--line);
 }
@@ -1450,5 +1484,138 @@ dialog .location {
   nav button,
   .product-tabs button {
     font-size: 11px;
+  }
+}
+.bin-tools {
+  gap: 6px;
+}
+.bin-tools button {
+  padding: 0 9px;
+  gap: 4px;
+}
+.bin-tools .plain {
+  padding-left: 0;
+}
+.bin-tools .saved {
+  font-size: 12px;
+}
+@media (max-width: 380px) {
+  .bin-tools .saved span {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .bin-tools button {
+    font-size: 13px;
+  }
+}
+.count-panel {
+  overflow-x: clip;
+}
+.bin-nav {
+  background: #efefef;
+  border: 1px solid #f4ae80;
+  border-radius: 14px;
+  text-align: center;
+  padding: 9px 4px;
+}
+.bin-nav strong {
+  display: block;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 1.6px;
+}
+.bin-nav small {
+  display: block;
+  color: #535353;
+  font-size: 13px;
+}
+.directions {
+  display: grid;
+  grid-template-columns: 44px minmax(96px, auto) 44px;
+  grid-template-rows: 34px auto 34px;
+  width: fit-content;
+  max-width: 100%;
+  align-items: center;
+  margin: 0 auto;
+}
+.directions h1 {
+  grid-area: 2/2;
+  font-size: 28px;
+  line-height: 1.2;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+}
+.directions .swipe-target {
+  justify-self: center;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  background: transparent;
+  color: #171717;
+}
+.directions .swipe-target:disabled {
+  color: #bbb;
+  opacity: 1;
+  pointer-events: none;
+}
+.directions .swipe-target svg {
+  width: 24px;
+  height: 24px;
+}
+.directions [data-direction="up"] {
+  grid-area: 1/2;
+}
+.directions [data-direction="down"] {
+  grid-area: 3/2;
+  transform: rotate(180deg);
+}
+.directions [data-direction="left"] {
+  grid-area: 2/1;
+  transform: rotate(-90deg);
+}
+.directions [data-direction="right"] {
+  grid-area: 2/3;
+  transform: rotate(90deg);
+}
+@media (max-height: 540px) {
+  .bin-heading {
+    position: static;
+  }
+}
+.directions .swipe-target:enabled:is(:active, .aimed) {
+  background: #ffc79f;
+}
+#binMatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(82px, 1fr));
+  gap: 6px;
+  max-height: 26dvh;
+  overflow: auto;
+  margin: 12px 0;
+}
+#binMatches button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 4px;
+}
+.move-info {
+  font-size: 13px;
+  margin: 8px 0;
+  color: #854000;
+}
+.move-options .wide {
+  margin-top: 10px;
+}
+.move-options small {
+  margin-top: 6px;
+}
+@media (max-width: 400px) {
+  .count-panel .actions button {
+    padding: 0 5px;
+    gap: 3px;
   }
 }

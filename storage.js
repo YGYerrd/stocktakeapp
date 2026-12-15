@@ -3,8 +3,15 @@ let db,
   logged = 0,
   pending = 0,
   failed = false;
-export async function openStore() {
-  const req = indexedDB.open("powerdrive-warehouse", 1);
+export async function openStore(name = "powerdrive-warehouse") {
+  if (window.portable) {
+    window.addEventListener("beforeunload", (event) => {
+      if (!pending && !failed) return;
+      event.preventDefault();
+      event.returnValue = true;
+    });
+  }
+  const req = indexedDB.open(name, 1);
   req.onupgradeneeded = () => {
     for (const name of ["meta", "rows", "audit"])
       req.result.createObjectStore(name);

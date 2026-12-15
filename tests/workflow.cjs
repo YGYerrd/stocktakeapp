@@ -15,7 +15,7 @@ const { chromium } = require("playwright-core"),
       errors.push(err);
     });
     p.on("dialog", (d) => d.accept());
-    await p.goto("http://127.0.0.1:4312");
+    await p.goto(process.env.TEST_URL || "http://127.0.0.1:4312");
     const click = (id) =>
       p
         .locator('[data-act="' + id + '"]')
@@ -43,8 +43,7 @@ const { chromium } = require("playwright-core"),
       ["Belts", 252, 67],
       ["B-Belts", 251, 61],
       ["V-Belts", 468, 44],
-      ["C-Belts", 56, 7],
-      ["SKF, Grease, Taperlocks", 2521, 1091],
+      ["SKF", 2577, 1098],
       ["Pulleys and Chains", 461, 124],
       ["Bulk", 71, 24],
       ["Housings", 235, 111],
@@ -66,10 +65,12 @@ const { chromium } = require("playwright-core"),
         totals,
       );
     }
-    await choose("C-Belts");
+    await choose("SKF");
+    assert.match(await text(".choose-area"), /Priority 4 of 10/i);
     await click("visit:G");
     await p.waitForSelector("#shelves");
-    assert.equal(await p.locator(".bin-tile").count(), 7);
+    assert.equal(await p.locator(".bin-tile").count(), 97);
+    assert.equal(await p.locator('[data-act^="bin:1/GA"]').count(), 7);
     assert.equal(
       await p.locator(".level .slot").nth(5).getAttribute("class"),
       "slot gap",
@@ -89,7 +90,7 @@ const { chromium } = require("playwright-core"),
     assert.equal(await p.locator(".outside").count(), 1);
     assert.equal(await p.locator(".qty").first().inputValue(), "17");
     await click("warehouse");
-    await choose("SKF, Grease, Taperlocks");
+    await choose("SKF");
     await click("products");
     await p
       .locator("summary")
@@ -205,7 +206,8 @@ const { chromium } = require("playwright-core"),
     assert.equal(await q.first().inputValue(), "7");
     assert.equal(await q.count(), 5);
     await p.locator(".dock .primary").click();
-    assert.equal(await text("h1"), "Bin AA02");
+    assert.equal(await text("h1"), "AA02");
+    assert.equal(await p.locator("h1").getAttribute("aria-label"), "Bin AA02");
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

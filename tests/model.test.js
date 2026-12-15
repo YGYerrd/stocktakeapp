@@ -9,6 +9,7 @@ import {
   assignments,
   fresh,
   merge,
+  moveLine,
   preview,
   parseCSV,
   report,
@@ -57,8 +58,8 @@ test("invalid rows, unknown areas and duplicate products are caught before merge
 test("physical rack rules distinguish shared and out-of-plan locations", () => {
   const assigned = (bin) => areaOf({ bin });
   assert.equal(assigned("1/HR01F05"), "Belts");
-  assert.equal(assigned("1/GA01"), "C-Belts");
-  assert.equal(assigned("1/GB01"), "SKF, Grease, Taperlocks");
+  assert.equal(assigned("1/GA01"), "SKF");
+  assert.equal(assigned("1/GB01"), "SKF");
   assert.equal(assigned("1/BLKA01"), "Bulk");
   assert.equal(assigned("1/R01A01"), "Other");
   assert.equal(assigned("1/UPSTAIRS"), "Other");
@@ -203,7 +204,7 @@ test("source bins in the counting area must be completed before exporting a find
   assert.equal(report(s, "counts").length, 4);
 });
 
-test("swipes follow the selected shelf without wrapping or crossing bays", () => {
+test("swipes follow the selected shelf across rows without crossing bays", () => {
   const bins = [
     "1/HR1A02",
     "1/HR1B01",
@@ -217,6 +218,145 @@ test("swipes follow the selected shelf without wrapping or crossing bays", () =>
   assert.equal(move(1, 0), bins[3]);
   assert.equal(move(0, -1), bins[0]);
   assert.equal(move(0, 1), bins[4]);
-  assert.equal(adjacentBin(bins, bins[3], 1, 0), undefined);
+  assert.equal(adjacentBin(bins, bins[3], 1, 0), bins[4]);
   assert.equal(adjacentBin(["MAIN", "OTHER"], "MAIN", 1, 0), undefined);
+});
+
+test("off-map locations remain reference stock even with legacy overrides", () => {
+  const bins = [
+    "AA01",
+    "0",
+    "1",
+    "27B2B",
+    "MAIN",
+    "MEZ01A01",
+    "UPSTAIRS",
+    "R27E01",
+    "COUNTER",
+  ];
+  const rows = bins.map((b) => ({ product: "P", bin: "1/" + b, area: "SKF" }));
+  for (const onlyBins of [[], rows.map((r) => r.bin)]) {
+    const state = fresh();
+    state.countAreas.push("Other");
+    const result = countingScope({ ...state, rows, onlyBins });
+    assert.deepEqual(result.active, rows.slice(0, 1));
+    assert.deepEqual([...result.reference], rows.slice(1));
+  }
+});
+
+test("horizontal swipes follow shelf order in either direction", () => {
+  const bins = ["CE04", "CD24", "CE01", "CD23", "DA01"];
+  assert.equal(adjacentBin(bins, "CD24", 1, 0), "CE01");
+  assert.equal(adjacentBin(bins, "CE01", -1, 0), "CD24");
+  assert.equal(adjacentBin(bins, "CE04", 1, 0), undefined);
+  assert.equal(adjacentBin(bins, "CD23", -1, 0), undefined);
+});
+
+const master = new Set(["1/AA01", "1/CD24", "1/MAIN", "1/CE01"]);
+test("a counted lot moves in full while both source counts stay distinct", () => {
+  const s = load();
+  const a = s.rows[0];
+  a.qty = "5.75";
+  a.note = "New shelf";
+  const b = { ...a, bin: "1/CD24", qty: "3" };
+  s.rows.push(b);
+  s.completed[b.bin] = { at: "earlier" };
+  moveLine(s, a, "cd24", master, "first");
+  assert.equal(s.completed[b.bin], undefined);
+  assert.equal(a.bin, b.bin);
+  assert.equal(report(s, "counts").length, 1);
+  assert.equal(report(s, "transfers").length, 1);
+  merge(s, preview([header, row]).rows);
+  assert.equal(s.rows.length, 2);
+  s.completed[b.bin] = { at: "now" };
+  const copy = restore(JSON.parse(JSON.stringify(s)), master);
+  assert.deepEqual(
+    report(copy, "counts")
+      .slice(1)
+      .map((r) => r.slice(0, 4)),
+    [
+      ["6205", "1/AA01", "5.75", "B1"],
+      ["6205", "1/CD24", "3", "B1"],
+    ],
+  );
+  assert.deepEqual(report(copy, "transfers")[1].slice(0, 5), [
+    "6205",
+    "B1",
+    "1/AA01",
+    "1/CD24",
+    "5.75",
+  ]);
+  assert.throws(() => moveLine(s, a, "CE01", master, "x"), /Reopen/);
+});
+test("hidden balances remain untouched on restore and a return cancels transfer", () => {
+  const s = load();
+  const a = s.rows[0];
+  a.qty = "6";
+  const hidden = { ...a, bin: "1/MAIN", qty: "", expected: "10" };
+  s.rows.push(hidden);
+  moveLine(s, a, "CD24", master, "first");
+  moveLine(s, a, "MAIN", master, "second");
+  assert.equal(s.audit.length, 2);
+  s.completed[a.bin] = { at: "now" };
+  const copy = restore(JSON.parse(JSON.stringify(s)), master);
+  assert.deepEqual(report(copy, "counts")[1].slice(0, 3), [
+    "6205",
+    "1/AA01",
+    "6",
+  ]);
+  assert.equal(report(copy, "counts").length, 2);
+  assert.deepEqual(report(copy, "transfers")[1].slice(2, 5), [
+    "1/AA01",
+    "1/MAIN",
+    "6",
+  ]);
+  assert(countingScope(s).reference.has(hidden));
+  delete s.completed[a.bin];
+  a.qty = "0";
+  s.completed[a.bin] = { at: "later" };
+  assert.equal(report(s, "transfers").length, 1);
+  delete s.completed[a.bin];
+  moveLine(s, a, "1/AA01", master, "return");
+  assert.equal(a.originalBin, undefined);
+  assert.equal(a.bin, "1/AA01");
+  assert.equal(report(s, "transfers").length, 1);
+});
+test("invalid moves leave the count and audit unchanged", () => {
+  const s = load(),
+    a = s.rows[0];
+  for (const qty of ["", "0", "1."]) {
+    a.qty = qty;
+    assert.throws(() => moveLine(s, a, "cd24", master, "now"), /quantity/);
+  }
+  a.qty = "7";
+  for (const bin of ["XX00", "aa01", "1/AA01"])
+    assert.throws(() => moveLine(s, a, bin, master, "now"), /different/);
+  assert.equal(a.bin, "1/AA01");
+  assert.equal(s.audit.length, 0);
+});
+
+test("old selections, backups and area overrides resolve to one SKF area", () => {
+  const legacy = ["C-Belts", "SKF, Grease, Taperlocks"];
+  const rows = preview([
+    header,
+    ["P", "1/GA01", "", "", 1, legacy[0]],
+    ["Q", "1/AA01", "", "", 1, legacy[1]],
+  ]).rows;
+  assert.deepEqual(
+    rows.map((r) => r.area),
+    ["SKF", "SKF"],
+  );
+  rows[0].area = "C-Belts";
+  rows[0].qty = "12";
+  const state = { ...fresh(), rows, countAreas: legacy };
+  assert.equal(
+    countingScope({ ...state, countAreas: ["C-Belts"] }).active.length,
+    2,
+  );
+  assert.equal(areaOf(rows[0]), "SKF");
+  assert.deepEqual(restore(state).countAreas, ["SKF"]);
+  assert.equal(state.rows[0].qty, "12");
+  assert.deepEqual(countingScope({ ...state, onlyBins: ["1/GA01"] }).active, [
+    rows[0],
+  ]);
 });

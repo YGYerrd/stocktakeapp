@@ -28,3 +28,13 @@ with open(sys.argv[3], encoding='utf-8-sig', newline='') as f:
 print(len(codes), 'product classifications')
 (out/'families.js').write_text('window.families = '+json.dumps(
     [list(families),codes], separators=(',',':'))+';')
+
+# Descriptions can disagree with the bin ID. Only the primary key is authoritative.
+bins_sheet = load_workbook(sys.argv[4],read_only=True,data_only=True).active
+records = iter(bins_sheet.values)
+column = next(records).index('Primary Stock Bin')
+bins = [str(row[column]).strip().upper() for row in records if row[column]]
+if not bins or len(set(bins)) != len(bins):
+    raise ValueError('StockBin export is empty or contains duplicate bin codes')
+(out/'bins.js').write_text('window.stockBins = '+json.dumps(bins,separators=(',',':'))+';')
+print(len(bins), 'bin destinations')

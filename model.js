@@ -8,8 +8,10 @@ export const short = (bin) => key(bin).replace(/^1\//, "");
 export const valid = (q) =>
   typeof q === "string" && /^\d+(?:\.\d+)?$/.test(q) && Number.isFinite(+q);
 
+// A stocktake line keeps its import identity through every physical move.
+export const sourceBin = (r) => r.originalBin || r.bin;
 export const identity = (r) =>
-  JSON.stringify([key(r.bin), key(r.product), key(r.batch)]);
+  JSON.stringify([key(sourceBin(r)), key(r.product), key(r.batch)]);
 export const fresh = () => ({
   version: 2,
   countAreas: [...areas],
@@ -30,8 +32,7 @@ export const plan = [
   ["Belts", "HR", "3"],
   ["B-Belts", "Y", "2"],
   ["V-Belts", "U", "1"],
-  ["C-Belts", "G (partial)", "1"],
-  ["SKF, Grease, Taperlocks", "A–I, X", "3–4"],
+  ["SKF", "A–I, X", "4–5"],
   ["Pulleys and Chains", "J, K, L", "1"],
   ["Bulk", "BLK", "2"],
   ["Housings", "M, P, Q, S, R", "2"],
@@ -42,29 +43,42 @@ export const plan = [
 export const areas = plan.map((x) => x.name);
 function areaName(value) {
   const normalized = key(value);
-  if (["SKF", "GREASE", "TAPERLOCKS"].includes(normalized)) return areas[4];
+  if (
+    [
+      "C-BELTS",
+      "SKF, GREASE, TAPERLOCKS",
+      "SKF, GREASE, TAPERLOCK",
+      "GREASE",
+      "TAPERLOCKS",
+      "TAPERLOCK",
+    ].includes(normalized)
+  )
+    return "SKF";
   return areas.find((a) => key(a) === normalized) || "";
 }
+// Keep explicit bin restrictions intact when upgrading saved area selections.
+export function normalizeAreas(selected) {
+  return [...new Set(selected.map((name) => areaName(name) || name))];
+}
 export function areaOf(row, family = []) {
-  const explicit = areaName(row.area);
+  const explicit = !row.originalBin && areaName(row.area);
   if (explicit) return explicit;
   const code = short(row.bin);
   if (/^HR\d/.test(code)) return areas[0];
   if (/^Y[A-D]\d/.test(code)) return areas[1];
   if (/^U\d+$/.test(code)) return areas[2];
-  if (/^GA\d+$/.test(code)) return areas[3];
-  if (/^[A-IX][A-Z]\d+$/.test(code)) return areas[4];
-  if (/^[JKL][A-Z]\d/.test(code)) return areas[5];
-  if (/^BLK/.test(code)) return areas[6];
-  if (/^[MPQS][A-Z]\d/.test(code)) return areas[7];
+  if (/^[A-IX][A-Z]\d+$/.test(code)) return areas[3];
+  if (/^[JKL][A-Z]\d/.test(code)) return areas[4];
+  if (/^BLK/.test(code)) return areas[5];
+  if (/^[MPQS][A-Z]\d/.test(code)) return areas[6];
   // R01... is a separate numbered aisle. RA...RE share two assignments.
   if (/^R[A-Z]\d/.test(code)) {
     const text = family.length ? family.join(" ") : row.description || "";
-    return /\bCOUPLINGS?\b/i.test(text) ? areas[8] : areas[7];
+    return /\bCOUPLINGS?\b/i.test(text) ? areas[7] : areas[6];
   }
-  if (/^N[A-Z]\d/.test(code)) return areas[8];
-  if (/^Z[A-Z]\d/.test(code)) return areas[9];
-  if (/^T[A-Z]\d/.test(code)) return areas[10];
+  if (/^N[A-Z]\d/.test(code)) return areas[7];
+  if (/^Z[A-Z]\d/.test(code)) return areas[8];
+  if (/^T[A-Z]\d/.test(code)) return areas[9];
   return "Other";
 }
 
@@ -77,8 +91,12 @@ export function assignments(rows, families) {
     ]),
   );
   const byBin = new Map();
+  const planned = new Set(
+    rows.filter((r) => !r.extra || r.originalBin).map((r) => key(r.bin)),
+  );
   for (const row of rows) {
-    if (row.extra) continue;
+    // Keep the source accessible if its last planned line moved away.
+    if (row.extra && !row.originalBin && planned.has(key(row.bin))) continue;
     const bin = key(row.bin);
     const family = families.get(key(row.product));
     const area = areaOf(row, family);
@@ -178,15 +196,59 @@ export function merge(state, rows) {
   for (const row of rows) {
     const existing = known.get(identity(row));
     if (existing) {
-      if (existing.extra)
-        Object.assign(existing, row, { qty: existing.qty, extra: false });
+      if (existing.extra) {
+        Object.assign(existing, row, {
+          bin: existing.bin,
+          qty: existing.qty,
+          extra: false,
+        });
+      }
       continue;
     }
     state.rows.push(row);
     delete state.completed[key(row.bin)];
   }
 }
-export function restore(s) {
+export function resolveBin(value, codes) {
+  const code = key(value);
+  if (codes.has(code)) return code;
+  if (codes.has("1/" + code)) return "1/" + code;
+}
+
+export function moveLine(state, row, destination, codes, at) {
+  if (!row || !state.rows.includes(row) || done(state, key(row.bin)))
+    throw Error("Reopen the bin before moving stock.");
+  const target = resolveBin(destination, codes);
+  if (!target || short(target) === short(row.bin))
+    throw Error("Choose a different valid bin.");
+  const original = sourceBin(row);
+  const returning = short(target) === short(original);
+  if (!returning && (!valid(row.qty) || +row.qty <= 0))
+    throw Error("Enter the full counted quantity before moving stock.");
+  const from = row.bin;
+  if (returning) {
+    row.bin = original;
+    delete row.originalBin;
+  } else {
+    row.originalBin = original;
+    row.bin = target;
+  }
+  row.updatedAt = at;
+  row.enteredBy = state.operator;
+  delete state.completed[key(row.bin)];
+  state.audit.push({
+    action: "Change bin",
+    by: state.operator,
+    at,
+    bin: from,
+    product: row.product,
+    batch: row.batch,
+    qty: row.qty,
+    note: "To " + row.bin + (row.note ? " · " + row.note : ""),
+  });
+}
+
+export function restore(s, codes, families) {
   const bad = () => {
     throw Error("Invalid Powerdrive backup. Current session retained.");
   };
@@ -249,6 +311,7 @@ export function restore(s) {
       ))
   )
     bad();
+  if (Array.isArray(s.countAreas)) s.countAreas = normalizeAreas(s.countAreas);
   if (
     s.countAreas !== undefined &&
     (!Array.isArray(s.countAreas) ||
@@ -271,6 +334,11 @@ export function restore(s) {
       !key(r.product) ||
       typeof r.qty !== "string" ||
       (r.qty !== "" && !valid(r.qty) && !/^\d*\.\d*$/.test(r.qty)) ||
+      (r.originalBin !== undefined &&
+        (typeof r.originalBin !== "string" ||
+          !key(r.originalBin) ||
+          short(r.originalBin) === short(r.bin) ||
+          (codes && !codes.has(key(r.bin))))) ||
       seen.has(identity(r))
     )
       bad();
@@ -289,13 +357,17 @@ export function restore(s) {
     seen.add(identity(r));
   }
   const bins = group(s.rows);
+  // Hidden balances in a transfer destination are not part of its completion.
+  const activeBins = group(countingScope(s, families).active);
   if (s.activeBin && !bins.has(s.activeBin)) bad();
   for (const [b, c] of Object.entries(s.completed)) {
     if (
       !c ||
       typeof c.at !== "string" ||
       !bins.has(b) ||
-      bins.get(b).some((r) => !valid(r.qty) || (c.empty && +r.qty !== 0))
+      (activeBins.get(b) || bins.get(b)).some(
+        (r) => !valid(r.qty) || (c.empty && +r.qty !== 0),
+      )
     )
       bad();
   }
@@ -303,17 +375,23 @@ export function restore(s) {
 }
 // Imported balances are evidence, never physical counts. Keep the whole bin
 // together if an area boundary runs through it (e.g. mixed R locations).
+// Imported area labels and saved selections cannot create physical racks.
+export const isMappedBin = (bin) => areaOf({ bin }) !== "Other";
+
 export function countingScope(s, families = new Map()) {
-  const enabled = new Set(s.countAreas ?? [...areas, "Other"]);
+  const enabled = new Set(normalizeAreas(s.countAreas ?? areas));
   const whitelist = new Set(s.onlyBins || []);
   const allowed = new Set();
   for (const r of s.rows) {
-    if (r.extra) continue;
-    const b = key(r.bin);
+    const b = key(sourceBin(r));
+    if (r.extra || !isMappedBin(b)) continue;
+    const assigned = r.originalBin
+      ? { ...r, bin: b, originalBin: undefined }
+      : r;
     if (
       whitelist.size
         ? !whitelist.has(b)
-        : !enabled.has(areaOf(r, families.get(key(r.product))))
+        : !enabled.has(areaOf(assigned, families.get(key(r.product))))
     )
       continue;
     allowed.add(b);
@@ -321,7 +399,13 @@ export function countingScope(s, families = new Map()) {
   const active = [],
     reference = new Set();
   for (const r of s.rows) {
-    if (allowed.has(key(r.bin))) active.push(r);
+    // Only the moved line travels into a hidden bin. Never expose its other balances.
+    if (
+      r.originalBin ||
+      (r.extra && r.atTransferBin && isMappedBin(r.bin)) ||
+      allowed.has(key(r.bin))
+    )
+      active.push(r);
     else reference.add(r);
   }
   return { active, reference };
@@ -353,6 +437,7 @@ export function stockReviews(s, reference) {
     const stamp = JSON.stringify(
       [...found, ...sources].map((r) => [
         identity(r),
+        r.bin,
         r.expected,
         r.qty,
         r.updatedAt,
@@ -389,23 +474,45 @@ export function report(
   reference = countingScope(s).reference,
 ) {
   const checks = stockReviews(s, reference);
-  if (type === "counts") {
+  if (type === "counts" || type === "transfers") {
     if (checks.some((c) => c.blocking))
       throw Error("Verify stock in other locations before exporting.");
+    const counted = (r) => done(s, key(r.bin)) && valid(r.qty);
+    if (type === "transfers")
+      return [
+        [
+          "Product",
+          "ProductBatch",
+          "FromStockBin",
+          "ToStockBin",
+          "Quantity",
+          "Operator",
+          "Timestamp",
+          "Note",
+        ],
+        ...s.rows
+          .filter((r) => r.originalBin && counted(r) && +r.qty > 0)
+          .map((r) => [
+            r.product,
+            r.batch || "",
+            r.originalBin,
+            r.bin,
+            r.qty,
+            r.enteredBy,
+            r.updatedAt,
+            r.note || "",
+          ]),
+      ];
     const confirmed = new Set(
       checks.filter((c) => c.ready).flatMap((c) => c.hidden),
     );
     return [
       ["Product", "StockBin", "QuantityCounted", "ProductBatch", "Reason"],
       ...s.rows
-        .filter((r) =>
-          reference.has(r)
-            ? confirmed.has(r)
-            : done(s, key(r.bin)) && valid(r.qty),
-        )
+        .filter((r) => (reference.has(r) ? confirmed.has(r) : counted(r)))
         .map((r) => [
           r.product,
-          r.bin,
+          sourceBin(r),
           reference.has(r) ? r.check.qty : r.qty,
           r.batch || "",
           r.reason || "",
@@ -472,6 +579,7 @@ export function report(
     }
     const flags = [
       r.extra && "Unexpected",
+      r.originalBin && "Moved from " + r.originalBin,
       check && !check.ready && "Location check required",
       !valid(r.qty) ? "Uncounted" : +r.qty === 0 && "Zero",
       !done(s, key(r.bin)) && "Bin open",
@@ -536,11 +644,12 @@ export function adjacentBin(keys, current, dx, dy) {
   for (const bin of keys) {
     const slot = shelfAddress(bin);
     if (slot.bay !== origin.bay || rackOf(bin) !== rackOf(current)) continue;
-    if (dx ? slot.letter !== origin.letter : slot.column !== origin.column)
-      continue;
+    if (!slot.column || (!dx && slot.column !== origin.column)) continue;
+    const rows = slot.letter.charCodeAt(0) - origin.letter.charCodeAt(0);
+    // shelfAddress accepts columns 1–500. Order horizontally by row, then column.
     const offset = dx
-      ? dx * (slot.column - origin.column)
-      : dy * (slot.letter.charCodeAt(0) - origin.letter.charCodeAt(0));
+      ? dx * (rows * 500 + slot.column - origin.column)
+      : dy * rows;
     if (offset > 0 && offset < distance) {
       distance = offset;
       nearest = bin;
